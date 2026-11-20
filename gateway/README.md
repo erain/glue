@@ -67,10 +67,10 @@ backends:
     atespace: default
     # Digest-pinned AX task image reference (defaults to GLUE_AX_IMAGE / GLUE_TASK_IMAGE / ~/.cache/glue/ax-dev/images.env, then the published ghcr.io/erain/glue-task image).
     image: localhost:5001/glue-task@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
-    # Per-task resource limits (defaults to cpu: "4", memory: "8Gi").
+    # Per-task resource limits (defaults to cpu: "2", memory: "4Gi", or GLUE_AX_CPU / GLUE_AX_MEMORY).
     resources:
-      cpu: "4"
-      memory: "8Gi"
+      cpu: "2"
+      memory: "4Gi"
     # Optional TLS passthrough port-443 egress allowlist (defaults to GitHub, Go module proxy, Gemini, and OpenRouter hosts).
     egress_hosts:
       - github.com

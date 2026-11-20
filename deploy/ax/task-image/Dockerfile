@@ -1,9 +1,9 @@
 # Copyright (c) 2026 Yu YI. Licensed under the MIT License.
-# Glue AX Task image: extends digest-pinned ax-task-runner with Go 1.27.3,
-# Node.js LTS, Python tooling (pip, venv, uv), a C toolchain, git, make,
-# ripgrep, jq, and the glue CLI. Keeps ENTRYPOINT untouched.
+# Glue AX Task image: runnerless base image with Go 1.27.3, Node.js LTS,
+# Python tooling (pip, venv, uv), a C toolchain, git, make, ripgrep, jq,
+# curl, and the glue CLI. AX mounts /opt/ax/ax-runner from AX_RUNNER_VOLUME_IMAGE.
 
-ARG BASE_IMAGE=localhost:5001/ax-task-runner@sha256:93c00918863ab142806ea1e97c3318eb8983324a9973b8419231b67d8fcaee22
+ARG BASE_IMAGE=python:3.12-slim-bookworm
 FROM ${BASE_IMAGE} AS base
 
 ARG GO_VERSION=1.27.3
@@ -15,7 +15,7 @@ ARG NODE_SHA256_AMD64=d28a96af6c38596f6d9d97c0ee531c13d238d757742387d1928de822d9
 ARG NODE_SHA256_ARM64=406fe3fbde1c054adff8b297c16fdb5af6659db327c1ac8acd46b56ef1af9a92
 ARG UV_VERSION=0.13.6
 
-RUN apt-get update && apt-get install -y --no-install-recommends bash ca-certificates git make \
+RUN apt-get update && apt-get install -y --no-install-recommends bash ca-certificates curl git make \
         gcc g++ libc6-dev jq ripgrep xz-utils \
     && rm -rf /var/lib/apt/lists/* \
     && case "${TARGETARCH}" in amd64) sha="${GO_SHA256_AMD64}" ;; arm64) sha="${GO_SHA256_ARM64}" ;; *) exit 1 ;; esac \
@@ -28,7 +28,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends bash ca-certifi
     && tar -C /usr/local --strip-components=1 -xJf /tmp/node.tar.xz && rm -f /tmp/node.tar.xz \
     && python3 -m pip install --no-cache-dir "uv==${UV_VERSION}"
 
-ENV GOPATH=/go GOMODCACHE=/go/pkg/mod GOTOOLCHAIN=local PATH="/usr/local/go/bin:/go/bin:${PATH}"
+ENV GOPATH=/go GOMODCACHE=/go/pkg/mod GOCACHE=/tmp/go-build GOTOOLCHAIN=local PATH="/usr/local/go/bin:/go/bin:${PATH}"
 
 FROM base AS build
 WORKDIR /src/glue
@@ -48,6 +48,8 @@ RUN if [ -n "${PREWARM_GOMOD_REPO}" ]; then \
       (cd /tmp/prewarm && go mod download) && rm -rf /tmp/prewarm; \
     fi
 COPY --from=build /out/glue /usr/local/bin/glue
-RUN printf '#!/bin/sh\nexec /usr/local/bin/glue git-askpass "$@"\n' >/usr/local/bin/glue-git-askpass \
+RUN mkdir -p /go/pkg/mod /go/bin \
+    && chmod -R a+rwX /go \
+    && printf '#!/bin/sh\nexec /usr/local/bin/glue git-askpass "$@"\n' >/usr/local/bin/glue-git-askpass \
     && chmod 0755 /usr/local/bin/glue-git-askpass \
     && git config --system core.askPass /usr/local/bin/glue-git-askpass

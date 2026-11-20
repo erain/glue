@@ -41,7 +41,7 @@ if [[ -z "${GLUE_GITHUB_TOKEN}" ]] && command -v gh >/dev/null 2>&1; then
 fi
 [[ -n "${GLUE_GITHUB_TOKEN}" ]] || fail "GLUE_GITHUB_TOKEN, GITHUB_TOKEN, or 'gh auth token' is required"
 
-if ! kind get clusters 2>/dev/null | grep -qx "${KIND_CLUSTER_NAME}"; then
+if ! kubectl --kubeconfig "${KUBECONFIG}" --context "${KUBE_CONTEXT}" cluster-info >/dev/null 2>&1; then
   "${AX_DEV_DIR}/up.sh"
 fi
 if [[ ! -f "${STATE}/images.env" ]] || ! grep -q '^export GLUE_TASK_IMAGE=' "${STATE}/images.env"; then
