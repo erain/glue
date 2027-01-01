@@ -55,10 +55,11 @@ under [#402](https://github.com/erain/glue/issues/402), verified end to end on
 `kind-glue-ax` by `scripts/demo/anywhere.sh`. Phase 5
 ([remote-mode-phase5-shared-spaces.md](remote-mode-phase5-shared-spaces.md),
 [ADR-0022](adr/0022-shared-spaces-zero-secret-gateway-and-live-apps.md),
-[#675](https://github.com/erain/glue/issues/675), 2027-01-01) is the active
-workstream delivering Shared Agent Spaces, zero-secret AX `Gateway` credential
-injection, serverless Live Sandbox Apps, and portable open-file Skills/MCP on
-`google/ax` `main` (`v0.5`-track, Agent Substrate `v1.1.0`). The
+[#675](https://github.com/erain/glue/issues/675), 2027-01-01) is also shipped,
+verified end to end on `y8s` (Kubernetes `v1.38`, `google/ax` `main`, Agent
+Substrate `v1.1.0`) by `scripts/demo/shared-spaces.sh`, accompanied by the
+Zero-to-One Kubernetes tutorial (`https://glue-coding.vercel.app/tutorial`) and
+1080p end-to-end demo video. The
 2026-11-07 planning steps below record how the initial roadmap was produced:
 
 This is the plan for producing that roadmap, not an implementation backlog.
