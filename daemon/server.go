@@ -484,7 +484,8 @@ func NewPermissionPolicy(policy jobs.Policy, workDir string) PermissionPolicy {
 
 // Server is an http.Handler for the local daemon protocol.
 type Server struct {
-	jobs *jobs.Manager
+	jobs    *jobs.Manager
+	appKVMu sync.Mutex
 
 	jobsHandler          http.Handler
 	retainRuns           time.Duration
