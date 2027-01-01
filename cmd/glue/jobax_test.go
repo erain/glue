@@ -901,6 +901,64 @@ func TestRemoteSetupRedactsSecrets(t *testing.T) {
 	for _, s := range []string{"gem-sec-999", "or-sec-888", "ghp-sec-777", "glue-0123456789abcdef0123456789abcdef", "tun-sec-666", "dev-sec-555"} {
 		checkAX(t, strings.Contains(applied, s) && !strings.Contains(dry+live+err.Error(), s), "secret %q leaked or missing", s)
 	}
+	gitBasic := base64.StdEncoding.EncodeToString([]byte("x-access-token:ghp-sec-777"))
+	checkAX(t, strings.Contains(applied, gitBasic) && !strings.Contains(dry+live+err.Error(), gitBasic), "github basic secret leaked or missing")
+}
+
+func TestRemoteSetupCredentialModes(t *testing.T) {
+	calls := 0
+	var deleted []string
+	run := stubRemoteEnv(t, func(args []string, _ []byte) ([]byte, error) {
+		calls++
+		if slices.Contains(args, "delete") {
+			deleted = append(deleted, strings.Join(args, " "))
+		}
+		return nil, nil
+	}, okGW)
+	t.Setenv("GEMINI_API_KEY", "gem-mode-secret")
+	t.Setenv("OPENROUTER_API_KEY", "or-mode-secret")
+	t.Setenv("GLUE_GITHUB_TOKEN", "ghp-mode-secret")
+
+	_, badModeErr := run("setup", "--dev-token", "--credential-mode", "bogus")
+	checkAX(t, badModeErr != nil && calls == 0, "expected pre-apply failure for bad credential-mode, got %v (calls=%d)", badModeErr, calls)
+
+	parseSecretsAndGW := func(raw string) (gwSec, axSec map[string]any, gw remoteGatewayYAML) {
+		for dec, doc := yaml.NewDecoder(strings.NewReader(raw)), map[string]any{}; dec.Decode(&doc) == nil; doc = map[string]any{} {
+			switch doc["kind"] {
+			case "ConfigMap":
+				gw = must(validateGatewayYAML([]byte(doc["data"].(map[string]any)["gateway.yaml"].(string)), true))
+			case "Secret":
+				meta := doc["metadata"].(map[string]any)
+				if meta["name"] == "glue-gateway-secrets" {
+					gwSec = doc
+				} else if meta["name"] == remoteAXCredSecret {
+					axSec = doc
+				}
+			}
+		}
+		return gwSec, axSec, gw
+	}
+
+	gwDry := must(run("setup", "--dry-run", "--dev-token=dev-tok-1"))
+	gwSec, axSec, parsedGW := parseSecretsAndGW(gwDry)
+	checkAX(t, gwSec != nil && axSec != nil, "expected both gateway and ax credential secrets")
+	axMeta := axSec["metadata"].(map[string]any)
+	axLabels := axMeta["labels"].(map[string]any)
+	axData := axSec["stringData"].(map[string]any)
+	gwData := gwSec["stringData"].(map[string]any)
+	_, gwHasGemini := gwData["GEMINI_API_KEY"]
+	_, gwHasOR := gwData["OPENROUTER_API_KEY"]
+	checkAX(t, axMeta["namespace"] == axbackend.DefaultAXNamespace && axLabels["ax.io/credential"] == "true" && !gwHasGemini && !gwHasOR && gwData["GLUE_GITHUB_TOKEN"] == "[REDACTED]" && axData["GEMINI_API_KEY"] == "[REDACTED]" && axData["OPENROUTER_API_KEY"] == "[REDACTED]" && axData["GITHUB_TOKEN"] == "[REDACTED]" && axData["GITHUB_GIT_BASIC"] == "[REDACTED]", "gwSec=%+v axSec=%+v", gwSec, axSec)
+	refs := parsedGW.Backends[0].CredentialSecrets
+	checkAX(t, refs["gemini"].Secret == remoteAXCredSecret && refs["gemini"].Key == "GEMINI_API_KEY" && refs["openrouter"].Key == "OPENROUTER_API_KEY" && refs["github"].Key == "GITHUB_TOKEN" && refs["github_git"].Key == "GITHUB_GIT_BASIC", "refs=%+v", refs)
+
+	memDry := must(run("setup", "--dry-run", "--dev-token=dev-tok-1", "--credential-mode=memory"))
+	memGWSec, memAXSec, memGW := parseSecretsAndGW(memDry)
+	memGWData := memGWSec["stringData"].(map[string]any)
+	checkAX(t, memAXSec == nil && len(memGW.Backends[0].CredentialSecrets) == 0 && memGWData["GEMINI_API_KEY"] == "[REDACTED]" && memGWData["OPENROUTER_API_KEY"] == "[REDACTED]", "memGWSec=%+v memAXSec=%+v refs=%+v", memGWSec, memAXSec, memGW.Backends[0].CredentialSecrets)
+
+	_ = must(run("down"))
+	checkAX(t, strings.Contains(strings.Join(deleted, "\n"), "secret/"+remoteAXCredSecret), "down did not delete %s: %v", remoteAXCredSecret, deleted)
 }
 
 func TestRemoteStatusAndDown(t *testing.T) {

@@ -15,7 +15,7 @@ go install github.com/erain/glue/cmd/glue@latest
 | `glue goal "<objective>" [flags]` | Run the autonomous `plan → maker → checker` goal loop locally (`--coding`, `--worktree`, `--resume`, `--list`). |
 | `glue --remote "<objective>" [flags]` | Dispatch a remote coding job directly to an AX gVisor sandbox (`-i` interactive, `--snapshot`, `--verify`, `--attach`). |
 | `glue job init` | Run `doctor` checks and pair phone `ntfy` notifications via QR code (`~/.config/glue/config.yaml`, `0600`). |
-| `glue remote <setup\|status\|down>` | Deploy, inspect, or remove the opt-in cluster `glue-gateway` with Cloudflare Access (`0` idle AX workers). |
+| `glue remote <setup\|status\|down>` | Deploy, inspect, or remove the opt-in cluster `glue-gateway` with Cloudflare Access and zero-secret AX Gateway credentials (`--credential-mode=gateway\|memory`, `0` idle AX workers). |
 | `glue job ui [--open] [--tunnel]` | Open the local browser UI with a `#token` magic link (and optional `cloudflared` HTTPS tunnel + phone QR). |
 | `glue job <list\|show\|attach\|logs\|result>` | Inspect status without waking suspended AX tasks, or stream live events (`Ctrl-C` detaches cleanly). |
 | `glue job <say\|answer\|approve\|deny>` | Steer a running maker (`--interrupt` cancels the active turn) or unblock a question/permission. |

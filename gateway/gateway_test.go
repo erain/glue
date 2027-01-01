@@ -86,11 +86,21 @@ func TestConfigParseAndValidate(t *testing.T) {
 		{"state_dir: /tmp\nauth: {mode: dev-token, token: t}\nbackends: [{name: l, type: local, url: http://x, token: t}, {name: l, type: local, url: http://y, token: t}]\n", "duplicate=true"},
 		{"state_dir: /tmp\nauth: {mode: dev-token, token: t}\nbackends: [{name: l, type: ax, url: http://x, token: t}]\n", "type=\"ax\""},
 		{"state_dir: /tmp\nauth: {mode: dev-token, token: t}\nbackends: [{name: ax, type: ax, image: img, egress_hosts: [\"\"]}]\n", "type=\"ax\""},
+		{"state_dir: /tmp\nauth: {mode: dev-token, token: t}\nbackends: [{name: l, type: local, url: http://x, token: t, credential_secrets: {gemini: {secret: s, key: k}}}]\n", "type=\"local\""},
+		{"state_dir: /tmp\nauth: {mode: dev-token, token: t}\nbackends: [{name: ax, type: ax, image: img, credential_secrets: {gemnii: {secret: s, key: k}}}]\n", "type=\"ax\""},
+		{"state_dir: /tmp\nauth: {mode: dev-token, token: t}\nbackends: [{name: ax, type: ax, image: img, credential_secrets: {gemini: {secret: \"\", key: k}}}]\n", "type=\"ax\""},
 		{"state_dir: /tmp\nauth: {mode: dev-token, token: t}\ndefault_backend: other\nbackends: [{name: l, type: local, url: http://x, token: t}]\n", "default_backend"},
 	} {
 		if _, err := ParseConfig([]byte(tc.yaml)); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Fatalf("yaml=%q: got err=%v, want substring %q", tc.yaml, err, tc.want)
 		}
+	}
+	credCfg := must(ParseConfig([]byte("state_dir: /tmp\nauth: {mode: dev-token, token: t}\nbackends:\n  - name: ax\n    type: ax\n    image: img\n    credential_secrets:\n      GEMINI: {namespace: ax-system, secret: glue-ax-credentials, key: GEMINI_API_KEY}\n      github: {secret: glue-ax-credentials, key: GITHUB_TOKEN}\n")))
+	if ref := credCfg.Backends[0].CredentialSecrets["gemini"]; ref.Namespace != "ax-system" || ref.Secret != "glue-ax-credentials" || ref.Key != "GEMINI_API_KEY" {
+		t.Fatalf("unexpected credential_secrets: %+v", credCfg.Backends[0].CredentialSecrets)
+	}
+	if rawJSON, _ := json.Marshal(credCfg.Backends[0]); strings.Contains(string(rawJSON), "glue-ax-credentials") {
+		t.Fatalf("credential_secrets leaked into backend JSON: %s", rawJSON)
 	}
 	t.Setenv("GLUE_CF_ACCESS_TEAM_DOMAIN", "myteam.cloudflareaccess.com/")
 	t.Setenv("GLUE_CF_ACCESS_AUD", "cf-aud-1")

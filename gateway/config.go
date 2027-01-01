@@ -68,17 +68,18 @@ type ResourcesConfig struct {
 // BackendConfig configures one upstream job execution backend.
 type BackendConfig struct {
 	Name, Type, Atespace, Image string
-	URL                         string          `yaml:"url" json:"url,omitempty"`
-	Token                       string          `yaml:"token" json:"-"`
-	Resources                   ResourcesConfig `json:"resources,omitempty"`
-	EgressHosts                 []string        `yaml:"egress_hosts" json:"egress_hosts,omitempty"`
-	AXServer                    string          `yaml:"ax_server" json:"ax_server,omitempty"`
-	KubeConfig                  string          `yaml:"kube_config" json:"-"`
-	KubeContext                 string          `yaml:"kube_context" json:"kube_context,omitempty"`
-	SuspendAfter                time.Duration   `yaml:"suspend_after" json:"suspend_after,omitempty"`
-	ResumeTimeout               time.Duration   `yaml:"resume_timeout" json:"resume_timeout,omitempty"`
-	RetainTasks                 time.Duration   `yaml:"retain_tasks" json:"retain_tasks,omitempty"`
-	SuspendOnFinish             *bool           `yaml:"suspend_on_finish" json:"suspend_on_finish,omitempty"`
+	URL                         string                                   `yaml:"url" json:"url,omitempty"`
+	Token                       string                                   `yaml:"token" json:"-"`
+	Resources                   ResourcesConfig                          `json:"resources,omitempty"`
+	EgressHosts                 []string                                 `yaml:"egress_hosts" json:"egress_hosts,omitempty"`
+	CredentialSecrets           map[string]axbackend.CredentialSecretRef `yaml:"credential_secrets,omitempty" json:"-"`
+	AXServer                    string                                   `yaml:"ax_server" json:"ax_server,omitempty"`
+	KubeConfig                  string                                   `yaml:"kube_config" json:"-"`
+	KubeContext                 string                                   `yaml:"kube_context" json:"kube_context,omitempty"`
+	SuspendAfter                time.Duration                            `yaml:"suspend_after" json:"suspend_after,omitempty"`
+	ResumeTimeout               time.Duration                            `yaml:"resume_timeout" json:"resume_timeout,omitempty"`
+	RetainTasks                 time.Duration                            `yaml:"retain_tasks" json:"retain_tasks,omitempty"`
+	SuspendOnFinish             *bool                                    `yaml:"suspend_on_finish" json:"suspend_on_finish,omitempty"`
 }
 
 // Config is the top-level YAML configuration for glue-gateway.
@@ -247,7 +248,7 @@ func (cfg Config) Validate() (Config, error) {
 }
 func validateBackend(b *BackendConfig) bool {
 	if b.Type == "local" {
-		return b.URL != "" && b.Token != ""
+		return b.URL != "" && b.Token != "" && len(b.CredentialSecrets) == 0
 	}
 	b.Image = cmp.Or(strings.TrimSpace(b.Image), axbackend.DefaultImage())
 	if b.Type != "ax" || b.Image == "" || b.URL != "" {
@@ -267,6 +268,20 @@ func validateBackend(b *BackendConfig) bool {
 		if b.EgressHosts[i] = strings.TrimSpace(h); b.EgressHosts[i] == "" {
 			return false
 		}
+	}
+	if len(b.CredentialSecrets) > 0 {
+		norm := make(map[string]axbackend.CredentialSecretRef, len(b.CredentialSecrets))
+		for k, ref := range b.CredentialSecrets {
+			nk := strings.ToLower(strings.TrimSpace(k))
+			ref.Namespace = strings.TrimSpace(ref.Namespace)
+			ref.Secret = strings.TrimSpace(ref.Secret)
+			ref.Key = strings.TrimSpace(ref.Key)
+			norm[nk] = ref
+		}
+		if axbackend.ValidateCredentialSecrets(norm) != nil {
+			return false
+		}
+		b.CredentialSecrets = norm
 	}
 	return true
 }

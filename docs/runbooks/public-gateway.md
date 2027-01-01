@@ -21,6 +21,8 @@ In **Cloudflare Zero Trust -> Access -> Applications -> Add an application -> Se
 glue remote setup --public-url "https://${GLUE_PUBLIC_HOST}" --cf-team myteam.cloudflareaccess.com --cf-aud "${GLUE_CF_ACCESS_AUD}" --allow-email you@example.com --tunnel-token "${TUNNEL_TOKEN}"
 glue remote status && glue remote down --purge-pvc   # inspect health or tear down cleanly
 ```
+
+By default (`--credential-mode=gateway`), `glue remote setup` stores configured model API keys and GitHub credentials in a labeled Kubernetes `Secret` (`ax-system/glue-ax-credentials`, `ax.io/credential: "true"`) and wires `backends[0].credential_secrets` in `gateway.yaml`. Agent Substrate's egress proxy injects real provider headers outside the sandbox while AX tasks receive only placeholder tokens (`ax-gateway-placeholder`). Pass `--credential-mode=memory` to fall back to in-memory `/v1/credentials` delivery inside `glue-gateway-secrets`. `glue remote down` removes `ax-system/glue-ax-credentials` alongside the gateway manifests.
 ## 3b. Alternative: Host or VM Deployment (`systemd` + Pure `type: ax`)
 
 1. Write `/etc/glue-gateway/gateway.yaml` (`KnownFields(true)` strict YAML; omit `kube_config`/`kube_context` to use ambient host configuration, or add a `type: local` entry when fronting a local `glue serve` daemon):
