@@ -119,3 +119,8 @@ Run the full Phase 5 exit gate against `y8s` (or any AX `main` + Substrate `v1.1
 ```
 
 The harness (`scripts/demo/shared-spaces.sh` + `scripts/demo/shared_spaces_driver.go`) deploys a zero-secret `glue-gateway` (`ax.io/credential=true`), creates a live interactive workspace with a persistent `.glue/app/index.html` + `./kv` micro-app, waits for automatic idle suspend (`TASK_STATE_SUSPENDED`), creates `participant`, `viewer`, and `app-only` share links via `glue job share`, proves `viewer` `403` RBAC, wakes the suspended sandbox as an unauthenticated incognito guest (`~1.4s` end to end), confirms persisted KV state survives suspend/resume, applies a guest chat edit + Live App auto-reload, verifies the full-bleed App-Only guest shell, proves instant `401` lockout on revocation, and runs `glue job teleport --no-tui --apply` into a fresh local checkout.
+
+## 8. Zero-to-One Kubernetes Tutorial & Demo Video
+
+- **Tutorial website:** [https://glue-coding.vercel.app/tutorial](https://glue-coding.vercel.app/tutorial) (source: `erain/glue-coding-agent-site`, auto-deployed to Vercel) — step-by-step zero-to-one guide covering Agent Substrate `v1.1.0` + AX `main` installation on Kubernetes, zero-secret `glue-gateway` setup, live micro-app collaboration, open-file Skills/MCP, and automated verification.
+- **1080p End-to-End Demo Video:** `glue_shared_spaces_demo.mp4` (`1920x1080`, `30fps`, `2:39`, H.264 + AAC studio narration, showcasing live `y8s` captures) — kept out of Git and hosted on Google Drive (`https://drive.google.com/file/d/13awBcYd7_oESohkUVciJc7KRZE688s5i/view`).
