@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -29,7 +30,6 @@ import (
 	"github.com/erain/glue/internal/jobclient"
 	"github.com/erain/glue/jobs"
 	"github.com/google/ax/pkg/apis/v1alpha1"
-	ateapipb "go.ate.dev/substrate/api/ateapi/v1"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -145,6 +145,7 @@ type Options struct {
 	Image, CPU, Memory, Secret, CacheDir string
 	EgressHosts                          []string
 	Credentials                          jobs.Credentials
+	CredentialSecrets                    map[string]CredentialSecretRef
 	PollInterval                         time.Duration
 	// StartTimeout bounds the wait for a resumed task to be ready (default 2m).
 	StartTimeout time.Duration
@@ -183,6 +184,9 @@ func NewBackend(ctx context.Context, opts Options) (*Backend, error) {
 	opts.CacheDir = cmp.Or(strings.TrimSpace(opts.CacheDir), filepath.Join(jobclient.ConfigDir(), "ax-jobs"))
 	if len(opts.EgressHosts) == 0 {
 		opts.EgressHosts = slices.Clone(DefaultEgressHosts)
+	}
+	if err := ValidateCredentialSecrets((&Backend{opts: opts}).credentialSecrets()); err != nil {
+		return nil, err
 	}
 	conn, err := Connect(ctx, opts.Connect)
 	if err != nil {
@@ -277,12 +281,16 @@ func (b *Backend) listAllTasks(ctx context.Context) ([]*v1alpha1.Task, error) {
 func (b *Backend) ensureGateway(ctx context.Context, id string) error {
 	gw := &v1alpha1.Gateway{
 		Metadata: &v1alpha1.ObjectMeta{Name: GatewayName(id), Atespace: b.conn.Atespace},
-		Spec: &v1alpha1.GatewaySpec{Egress: []*ateapipb.EgressRule{{
-			TlsPassthrough: &ateapipb.TlsPassthroughRule{Hostnames: slices.Clone(b.opts.EgressHosts), Ports: &ateapipb.Ports{Numbers: []int32{443}}},
-		}}},
+		Spec:     &v1alpha1.GatewaySpec{Egress: b.egressRules()},
 	}
 	_, err := b.conn.AX.CreateGateway(ctx, &v1alpha1.CreateGatewayRequest{Gateway: gw})
-	if err != nil && status.Code(err) != codes.AlreadyExists {
+	if err != nil {
+		if status.Code(err) == codes.AlreadyExists {
+			if len(b.credentialSecrets()) > 0 {
+				log.Printf("axbackend: gateway %s already exists; delete and recreate it if credential rules changed", GatewayName(id))
+			}
+			return nil
+		}
 		return fmt.Errorf("axbackend: ensure gateway %s: %w", GatewayName(id), err)
 	}
 	return nil
@@ -353,18 +361,30 @@ func (b *Backend) recordState(ctx context.Context, id string, spec jobs.Spec, st
 	})
 }
 func (b *Backend) credentials() jobs.Credentials {
-	c, pks := b.opts.Credentials, map[string]string{}
+	c, pks, gwSecrets := b.opts.Credentials, map[string]string{}, b.credentialSecrets()
 	for k, v := range c.ProviderKeys {
 		if k, v = strings.ToLower(strings.TrimSpace(k)), strings.TrimSpace(v); k != "" && v != "" {
 			pks[k] = v
 		}
 	}
 	for p, env := range map[string]string{"gemini": "GEMINI_API_KEY", "openrouter": "OPENROUTER_API_KEY", "deepseek": "DEEPSEEK_API_KEY", "nvidia": "NVIDIA_API_KEY", "codex": "OPENAI_API_KEY"} {
+		if _, ok := gwSecrets[p]; ok {
+			delete(pks, strings.ToLower(env))
+			pks[p] = GatewayCredentialPlaceholder
+			continue
+		}
 		if v := envOr(env); pks[p] == "" && v != "" {
 			pks[p] = v
 		}
 	}
-	c.GitHubToken, c.ProviderKeys = cmp.Or(strings.TrimSpace(c.GitHubToken), envOr("GLUE_GITHUB_TOKEN")), nil
+	_, hasGHAPI := gwSecrets["github"]
+	_, hasGHGit := gwSecrets["github_git"]
+	if hasGHAPI || hasGHGit {
+		c.GitHubToken = GatewayCredentialPlaceholder
+	} else {
+		c.GitHubToken = cmp.Or(strings.TrimSpace(c.GitHubToken), envOr("GLUE_GITHUB_TOKEN"))
+	}
+	c.ProviderKeys = nil
 	if len(pks) > 0 {
 		c.ProviderKeys = pks
 	}
