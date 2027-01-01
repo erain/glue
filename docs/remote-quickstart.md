@@ -116,7 +116,21 @@ glue remote status
 
 Bookmark `https://glue.example.com` on your phone or laptop: Cloudflare Access signs you in with no second login screen, `#/new` launches interactive multi-turn workspaces (auto-suspending between turns) or autonomous `--verify` / `--issue` goals, and `#/jobs/<id>` escalates interactive chats via **Run Autonomously**, renders the unified diff, and opens a **Draft PR** in one tap. Pull any browser workspace into your local checkout and TUI with `glue job teleport <id>`, or remove the gateway anytime with `glue remote down --purge-pvc`.
 
-## 7. Portable Skills, `MEMORY.md`, and AX `Workspace` MCP
+## 7. Shared Agent Spaces & Live Sandbox Apps
+
+With `glue-gateway` running (`glue remote setup`, which stores LLM/GitHub keys in a labeled `ax.io/credential: "true"` Secret in `ax-system` so real keys never enter the sandbox), any interactive workspace becomes a collaborative room with an agent-built micro-app:
+
+```sh
+# Invite a collaborator (no account required) or share an App-Only view:
+glue job share <job-id> --role participant --label "Design review" --ttl 24h --qr
+glue job share <job-id> --role viewer --app-only --ttl 24h
+glue job shares <job-id>
+glue job unshare <job-id> <share-id>   # instant 401 lockout for existing guest sessions
+```
+
+Ask the agent to create `.glue/app/index.html` (backed by relative `./kv` and `./kv/{key}` persistent JSON storage in `.glue/app/data.json`, or a custom port in `.glue/app/app.json`). The browser UI switches automatically to a split-screen **Chat ↔ Live App** canvas, suspends the sandbox to `0` AX workers when idle, and wakes it seamlessly (`~1.4s` end to end) when any owner or guest opens the space or `/apps/<job-id>/`.
+
+## 8. Portable Skills, `MEMORY.md`, and AX `Workspace` MCP
 
 Glue job workspaces automatically load portable plain-text context and AX-provided tools:
 
@@ -152,4 +166,17 @@ browser flow ok in 58.5s: job-2a8a9bbd551a -> https://github.com/erain/glue-sand
 ntfy tap-back ok in 21.9s: job-ce0c8ef7d64c achieved via lock-screen HTTP action
 teleport ok in 2.2s: verified teleport-2a8a9bbd551a.json and local go test ./...
 ANYWHERE OK: gateway 58.6s, browser job-2a8a9bbd551a -> https://github.com/erain/glue-sandbox/pull/15 (58.5s), ntfy job-ce0c8ef7d64c (21.9s), teleport 2.2s (total 144.6s)
+```
+
+`scripts/demo/shared-spaces.sh` runs the Phase 5 Shared Spaces exit gate on Kubernetes (`y8s`, AX `main` + Agent Substrate `v1.1.0`): zero-secret `glue remote setup` (`ax.io/credential=true`), split-screen Live Micro-App creation (`.glue/app/index.html` + `./kv`), automatic idle suspend (`TASK_STATE_SUSPENDED`), `glue job share` (`participant`, `viewer` 403 RBAC, `app-only`), zero-account guest wakeup + live edit + App-Only shell, instant `401` lockout on revocation, and `glue job teleport --no-tui --apply`. Recorded run, 2027-01-01:
+
+```
+  glue-ax-credentials label ax.io/credential=true
+  glue-gateway-secrets keys: GLUE_GATEWAY_TOKEN GLUE_GITHUB_TOKEN
+  Created interactive space: job-30394f66b472
+  suspend poll 7: status=suspended
+  viewer RBAC verified: POST /messages=403, PUT /apps/kv=403
+guest_wakeup_and_kv_ms=1407
+  teleported KYOTO_NOTES.md verified locally!
+SHARED-SPACES E2E PASS (cluster=y8s job=job-30394f66b472)
 ```

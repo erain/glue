@@ -81,6 +81,9 @@ backends:
       - storage.googleapis.com
       - generativelanguage.googleapis.com
       - openrouter.ai
+    # Optional zero-secret AX Gateway credential injection (references K8s Secrets in ax-system labeled ax.io/credential=true; or GLUE_AX_CREDENTIAL_SECRETS).
+    # credential_secrets:
+    #   gemini: {namespace: ax-system, secret: glue-ax-credentials, key: GEMINI_API_KEY}
     # Optional AX server gRPC endpoint (defaults to "" so internal/axbackend auto-tunnels via kubectl).
     # ax_server: 127.0.0.1:8080
     # Optional kubeconfig path and context for AX target discovery (fall back to GLUE_AX_KUBECONFIG / GLUE_AX_CONTEXT / KUBECONFIG / ~/.kube/config).

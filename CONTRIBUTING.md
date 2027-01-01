@@ -93,28 +93,37 @@ A good closing comment includes:
   instead of skipping.
 - Never close an issue with red tests, broken builds, or a failing CI run.
 
+## Architecture & Repository Layout
+
+```text
+cmd/glue/           CLI entrypoint, TUI (/jobs, /teleport), remote & share commands
+gateway/            Optional HTTP/SSE portal (separate Go module: github.com/erain/glue/gateway)
+webui/              Embedded zero-dependency ES-module WebUI (api.js, render.js, share.js, liveapp.js, app.js)
+internal/axbackend/ Direct AX client, zero-secret Gateway rules, and atenet-router proxy
+daemon/             Local/in-sandbox HTTP+SSE daemon & confined Live App/KV server
+jobs/               Job spec, lifecycle manager, open-file Skills/MEMORY.md, and AX MCP discovery
+loop/, providers/,  Reusable Go agent framework SDK (github.com/erain/glue)
+stores/, tools/
+deploy/ax/          Runnerless glue-task container image (AX main / Substrate v1.1.0)
+scripts/ax-dev/     Reproducible Kubernetes cluster bootstrap (existing cluster e.g. y8s or kind)
+scripts/demo/       Live end-to-end exit gates (aha.sh, anywhere.sh, shared-spaces.sh)
+```
+
 ## Scope Discipline
 
-Glue's design doc lists explicit non-goals for P0 and P1 (no sandboxing, no
-dynamic plugins, no MCP, no HTTP server, no auto-compaction, no parallel
-tools). Don't quietly expand scope to add any of these. If you think one
-should change, propose it as an ADR or a tracker update first, not as a PR.
+Every architectural boundary is recorded in [`docs/adr/`](docs/adr/) (notably `ADR-0005` host/framework separation, `ADR-0018` coding-agent + AX direction, `ADR-0020` AX-first direct execution, `ADR-0021` opt-in cluster gateway, and `ADR-0022` Shared Spaces, zero-secret Gateway credentials, and Live Apps). Propose new cross-cutting platform changes via an ADR or issue before opening an implementation PR.
 
-## Reference Implementation
+## Local Verification & Tooling Requirements
 
-A prior implementation pass is preserved at `/home/ubuntu/src/glue-reference/`
-on the development machine. It is allowed as a guide — the API shapes,
-package layout, and test patterns there are useful — but it must not be
-copy-pasted. Each issue still requires its own real review and verification.
-
-## Tooling Requirements
-
-- Go: latest stable.
-- `gh` CLI: required for opening PRs, commenting on issues, and updating the
-  tracker.
-- The CI workflow (issue #22) is the canonical verification surface; mirror
-  its commands locally before opening a PR.
-- `scripts/check-tracker.sh` audits the "no close without merged PR" rule.
-  Run it locally after bulk operations or before merging a PR that closes
-  an issue. See [`docs/issue-automation.md`](docs/issue-automation.md) for
-  the full automation surface.
+- **Go:** 1.25+ (CI and `deploy/ax/task-image/Dockerfile` use the current Go toolchain).
+- **`gh` CLI:** required for opening PRs, commenting on issues, and updating trackers.
+- **Mirror CI locally before opening a PR:**
+  ```sh
+  test -z "$(gofmt -l .)"
+  go vet ./... && go build ./...
+  GEMINI_API_KEY="" OPENROUTER_API_KEY="" go test -race ./... -count=1
+  (cd gateway && go vet ./... && go build ./... && go test -race ./... -count=1)
+  GLUE_E2E_BROWSER=1 go test ./webui -run 'Test.*E2E' -count=1
+  ```
+- **Live Kubernetes / AX verification:** use `KUBE_CONTEXT=<ctx> ./scripts/ax-dev/up.sh` (existing cluster such as `y8s`, or default local `kind-glue-ax`) and verify with `./scripts/ax-dev/smoke.sh` and `./scripts/demo/shared-spaces.sh`.
+- **Tracker integrity:** `scripts/check-tracker.sh --strict --limit 40` audits the "no close without merged PR" rule. See [`docs/issue-automation.md`](docs/issue-automation.md) for the full automation surface.
