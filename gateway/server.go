@@ -39,7 +39,7 @@ type Route struct {
 }
 
 var gatewayRoutes = []Route{
-	{http.MethodGet, "/", true}, {http.MethodGet, "/index.html", true}, {http.MethodGet, "/static/app.js", true}, {http.MethodGet, "/static/api.js", true}, {http.MethodGet, "/static/share.js", true}, {http.MethodGet, "/static/app.css", true},
+	{http.MethodGet, "/", true}, {http.MethodGet, "/index.html", true}, {http.MethodGet, "/static/app.js", true}, {http.MethodGet, "/static/api.js", true}, {http.MethodGet, "/static/share.js", true}, {http.MethodGet, "/static/liveapp.js", true}, {http.MethodGet, "/static/app.css", true},
 	{http.MethodGet, "/healthz", true}, {http.MethodGet, "/auth/github/login", true}, {http.MethodGet, "/auth/github/callback", true}, {http.MethodGet, "/s/{token}", true},
 	{http.MethodGet, "/v1/health", false}, {http.MethodGet, "/v1/session", false}, {http.MethodGet, "/v1/me", false}, {http.MethodGet, "/v1/models", false}, {http.MethodPost, "/v1/session/login", false}, {http.MethodPost, "/v1/session/logout", false},
 	{http.MethodGet, "/v1/tokens", false}, {http.MethodPost, "/v1/tokens", false}, {http.MethodDelete, "/v1/tokens/{id}", false},

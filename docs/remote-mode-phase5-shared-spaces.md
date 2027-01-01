@@ -81,9 +81,12 @@ An agent turns any space into a live micro-app by writing files under `/workspac
 }
 ```
 
-- **Static + KV mode (default):** `glue-daemon` serves `/workspace/.glue/app/*` on `/v1/jobs/{id}/app/` and exposes a lightweight workspace-backed JSON key-value store at `/apps/{id}/kv/{key}` (`GET`/`PUT`/`DELETE` backed by `/workspace/.glue/app-kv.json` with atomic writes), surviving sandbox suspend/resume transparently.
+- **Static + KV mode (default):** `glue-daemon` serves `/workspace/.glue/app/*` on `/v1/jobs/{id}/app/` (confined via `os.OpenRoot`) and exposes a lightweight workspace-backed JSON key-value store at `/apps/{id}/kv` and `/apps/{id}/kv/{key}` (`GET`/`PUT`/`POST`/`DELETE` backed by `/workspace/.glue/app/data.json` with atomic writes), surviving sandbox suspend/resume transparently.
 - **Custom port mode:** when `app.json` declares `"port": 3000`, `gateway` proxies `/apps/{id}/*` through `atenet-router` directly to port `3000` inside the sandbox.
-- **Serverless auto-wakeup:** on `GET /apps/{id}/*`, if the AX task is `TASK_STATE_SUSPENDED`, `gateway` calls `backend.Resume(ctx, id)` (singleflight-deduplicated per job ID), waits for readiness (`~0.2s` warm restore), and proxies the request.
+- **Serverless auto-wakeup:** on `/apps/{id}/*`, if the AX task is `TASK_STATE_SUSPENDED` (or finished & suspended), `gateway` calls `backend.Resume(ctx, id)` (deduplicated per job ID), waits for readiness (`~0.2s` warm restore), and proxies the request.
+- **WebUI Live App Canvas & App-Only View (`webui/static/liveapp.js`):**
+  - When `GET /v1/jobs/{id}/app-info` reports `available: true`, desktop view transitions automatically to a split-screen (**Chat ↔ Live App** `<iframe>` with `Reload`, `Open in tab`, `Share App`, and auto-reload on `turn_end` / `job_done`), while narrow viewports show a **Chat / Live App** switcher bar.
+  - Guests with `app_only: true` sessions see a clean full-bleed App-Only shell (app title bar + `Reload` + `Open in tab` + optional collapsible **"Ask Agent to tweak"** drawer for `participant`/`editor`, with zero code diffs, checklist, or terminal chrome).
 
 ## 5. Portable Open-File Skills, `MEMORY.md`, and AX `Workspace` MCP
 

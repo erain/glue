@@ -120,6 +120,25 @@ body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background:
 .shares-list { display: flex; flex-direction: column; gap: 0.45rem; margin-top: 0.75rem; }
 .share-row { display: flex; align-items: center; gap: 0.55rem; flex-wrap: wrap; padding: 0.45rem 0.65rem; border: 1px solid var(--border); border-radius: 0.375rem; background: var(--panel-alt); font-size: 0.85rem; }
 .share-row-label { flex: 1 1 120px; min-width: 0; overflow-wrap: anywhere; }
+.workspace-split { display: block; }
+.workspace-split-active { display: grid; grid-template-columns: minmax(320px, 1fr) minmax(360px, 1.15fr); gap: 1rem; align-items: start; }
+.workspace-split-active > * { min-width: 0; }
+.live-app-panel { position: sticky; top: 0.75rem; }
+.live-app-toolbar { margin-bottom: 0.6rem; }
+.live-app-frame { width: 100%; height: 68vh; min-height: 420px; border: 1px solid var(--border); border-radius: 0.375rem; background: #fff; display: block; }
+.mobile-pane-tabs { display: none; }
+.app-only-view { display: flex; flex-direction: column; gap: 0.65rem; }
+.app-only-bar { margin-bottom: 0; }
+.app-only-frame { height: calc(100vh - 10.5rem); min-height: 520px; }
+.app-only-tweak-drawer { border-color: var(--accent); margin-bottom: 0; }
+.app-only-tweak-form { display: flex; flex-direction: column; gap: 0.5rem; }
+@media (max-width: 900px) {
+  .workspace-split-active { display: block; }
+  .mobile-pane-tabs { display: flex; }
+  .workspace-split-active[data-mobile-pane="chat"] .live-app-panel { display: none; }
+  .workspace-split-active[data-mobile-pane="app"] .detail-grid { display: none; }
+  .live-app-panel { position: static; }
+}
 @media (max-width: 700px) {
   .container { padding: 0.75rem; }
   .detail-grid, .job-row { grid-template-columns: 1fr; }

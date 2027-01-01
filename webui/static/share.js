@@ -170,5 +170,13 @@ export function createShareWidget(jobId, el) {
     },
   }, "Share");
 
-  return { button, drawer, loadShares };
+  function openAppOnly() {
+    appOnlyInput.checked = true;
+    open = true;
+    drawer.hidden = false;
+    if (!loaded) { loaded = true; loadShares(); }
+    drawer.scrollIntoView({ block: "nearest" });
+  }
+
+  return { button, drawer, loadShares, openAppOnly };
 }
