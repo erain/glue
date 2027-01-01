@@ -109,3 +109,13 @@ Every space uses plain, Git-trackable files instead of proprietary databases (`#
 | M5: Skills & AX MCP | [#670](https://github.com/erain/glue/issues/670) | `.glue/skills/*.md`, `.ax/skills/*.md`, `MEMORY.md`, `$AX_MCP_CONFIG_FILE`, `--workspace` |
 | M6: E2E & Polish | [#671](https://github.com/erain/glue/issues/671), [#672](https://github.com/erain/glue/issues/672) | `scripts/demo/shared-spaces.sh` live gate on `y8s`; WebUI modularization & full contributor docs cleanup |
 | M7: Site & Demo Video | [#673](https://github.com/erain/glue/issues/673), [#674](https://github.com/erain/glue/issues/674) | Zero-to-One Kubernetes tutorial website on Vercel; 1080p end-to-end demo video on Google Drive |
+
+## 7. Live Exit Gate (`scripts/demo/shared-spaces.sh`)
+
+Run the full Phase 5 exit gate against `y8s` (or any AX `main` + Substrate `v1.1.0` cluster via `KUBE_CONTEXT=<ctx>`):
+
+```sh
+./scripts/demo/shared-spaces.sh
+```
+
+The harness (`scripts/demo/shared-spaces.sh` + `scripts/demo/shared_spaces_driver.go`) deploys a zero-secret `glue-gateway` (`ax.io/credential=true`), creates a live interactive workspace with a persistent `.glue/app/index.html` + `./kv` micro-app, waits for automatic idle suspend (`TASK_STATE_SUSPENDED`), creates `participant`, `viewer`, and `app-only` share links via `glue job share`, proves `viewer` `403` RBAC, wakes the suspended sandbox as an unauthenticated incognito guest (`~1.4s` end to end), confirms persisted KV state survives suspend/resume, applies a guest chat edit + Live App auto-reload, verifies the full-bleed App-Only guest shell, proves instant `401` lockout on revocation, and runs `glue job teleport --no-tui --apply` into a fresh local checkout.
