@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/erain/glue"
 	"github.com/erain/glue/tools/mcp"
@@ -50,7 +51,11 @@ func BuildSpaceContext(workDir string) string {
 		limit := min(capBytes, remaining)
 		truncated := false
 		if len(text) > limit {
-			text = strings.TrimSpace(text[:limit])
+			cut := limit
+			for cut > 0 && !utf8.RuneStart(text[cut]) {
+				cut--
+			}
+			text = strings.TrimSpace(text[:cut])
 			truncated = true
 		}
 		if out.Len() == 0 {

@@ -14,6 +14,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/erain/glue"
 )
@@ -35,8 +36,12 @@ func TestBuildSpaceContextSkillsMemoryAndCap(t *testing.T) {
 	mustWrite(".glue/skills/design.md", "Use clean minimalist CSS.")
 	mustWrite(".ax/skills/deploy/SKILL.md", "Verify readiness before traffic shift.")
 	mustWrite(".glue/skills/huge.md", strings.Repeat("x", maxSkillFileBytes+500))
+	mustWrite(".glue/skills/utf8.md", strings.Repeat("你好世界", maxSkillFileBytes/4))
 
 	got := BuildSpaceContext(ws)
+	if !utf8.ValidString(got) {
+		t.Fatal("BuildSpaceContext produced invalid UTF-8 after truncation")
+	}
 	for _, want := range []string{
 		"## Workspace Memory (MEMORY.md)",
 		"prefer table-driven Go tests",

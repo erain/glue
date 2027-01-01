@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -256,7 +257,10 @@ func (m *Manager) pursue(ctx context.Context, id string, run *execution) (glue.G
 		return empty, err
 	}
 	checkerTools := tools // the checker audits; it does not ask the developer
-	mcpTools, closeMCP, _ := LoadAXMCPTools(ctx, workspace.Path)
+	mcpTools, closeMCP, mcpErr := LoadAXMCPTools(ctx, workspace.Path)
+	if mcpErr != nil {
+		log.Printf("jobs: load AX MCP tools: %v", mcpErr)
+	}
 	defer closeMCP()
 	tools = append(slices.Clone(tools), m.askUserTool(id, run))
 	tools = append(tools, mcpTools...)
