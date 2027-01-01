@@ -116,6 +116,13 @@ glue remote status
 
 Bookmark `https://glue.example.com` on your phone or laptop: Cloudflare Access signs you in with no second login screen, `#/new` launches interactive multi-turn workspaces (auto-suspending between turns) or autonomous `--verify` / `--issue` goals, and `#/jobs/<id>` escalates interactive chats via **Run Autonomously**, renders the unified diff, and opens a **Draft PR** in one tap. Pull any browser workspace into your local checkout and TUI with `glue job teleport <id>`, or remove the gateway anytime with `glue remote down --purge-pvc`.
 
+## 7. Portable Skills, `MEMORY.md`, and AX `Workspace` MCP
+
+Glue job workspaces automatically load portable plain-text context and AX-provided tools:
+
+- **Open-file skills & memory:** Commit Markdown skills under `.glue/skills/*.md` (or `.ax/skills/<name>/SKILL.md`) and shared memory in `MEMORY.md` or `.glue/memory.md`; Glue injects them automatically into every interactive and autonomous job session.
+- **Pre-warmed AX Workspaces & dynamic MCP:** Pass `--workspace <name>` (or set `GLUE_AX_WORKSPACE`) on `glue --remote` / `glue job submit` to bind an AX `Workspace` at `/workspace`. When AX mounts `$AX_MCP_CONFIG_FILE` (`/run/ax/mcp.json`) from `Workspace.spec.mcp`, Glue automatically registers its HTTP and stdio MCP servers as agent tools.
+
 ## Next
 
 - Put repo-wide settings (setup and verify commands, image, resources) in `.glue/remote.yaml`: see [jobs.md](jobs.md#per-repo-settings-glueremoteyaml).

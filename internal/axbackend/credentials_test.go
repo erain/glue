@@ -135,6 +135,19 @@ func TestGatewayCredentialValidationAndGitOnlyFailClosed(t *testing.T) {
 	check(t, b.credentials().GitHubToken == GatewayCredentialPlaceholder, "github_git-only config must fail closed to placeholder, got %q", b.credentials().GitHubToken)
 }
 
+func TestAXWorkspaceBindingOption(t *testing.T) {
+	cp, _, opts, _ := newFakeBackendEnv(t, credsHandler)
+	opts.Workspace = "prewarmed-go-ws"
+	b := must(NewBackend(t.Context(), opts))(t)
+	t.Cleanup(func() { _ = b.Close() })
+	id := "job-wsbind000001"
+	must(b.Create(t.Context(), id, jobs.Spec{Objective: "Bind workspace", Repo: jobs.RepoSpec{URL: "https://github.com/erain/glue-sandbox"}}))(t)
+	cp.mu.Lock()
+	wsRef := cp.tasks[TaskName(id)].GetSpec().GetWorkspace()
+	cp.mu.Unlock()
+	check(t, wsRef != nil && wsRef.GetName() == "prewarmed-go-ws" && wsRef.GetPath() == "/workspace", "workspace binding = %+v", wsRef)
+}
+
 func TestLiveAXZeroSecretGatewayCredentials(t *testing.T) {
 	requireLiveAX(t)
 	apiKey := strings.TrimSpace(os.Getenv("GEMINI_API_KEY"))

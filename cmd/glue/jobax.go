@@ -134,14 +134,14 @@ func remoteBudgets(b jobs.Budgets, noBudget bool) jobs.Budgets {
 }
 
 type jobTargetOpts struct {
-	conn                                          jobclient.Config
-	metadataExplicit, ax, remote                  bool
-	backend, kubeconfig, kubectx, atespace, image string
-	progress                                      func(stage string)
-	notify                                        []string
-	egress                                        []string // hosts allowed on top of the defaults
-	cpu, memory                                   string
-	startTimeout                                  time.Duration
+	conn                                                     jobclient.Config
+	metadataExplicit, ax, remote                             bool
+	backend, kubeconfig, kubectx, atespace, image, workspace string
+	progress                                                 func(stage string)
+	notify                                                   []string
+	egress                                                   []string // hosts allowed on top of the defaults
+	cpu, memory                                              string
+	startTimeout                                             time.Duration
 }
 
 func resolveJobAPI(ctx context.Context, t jobTargetOpts, httpClient httpDoer) (jobAPI, bool, error) {
@@ -167,7 +167,7 @@ func resolveJobAPI(ctx context.Context, t jobTargetOpts, httpClient httpDoer) (j
 				AXServer:   cmp.Or(strings.TrimSpace(os.Getenv("GLUE_AX_SERVER")), strings.TrimSpace(os.Getenv("AX_SERVER_ADDR"))),
 				KubeConfig: kubeCfg, KubeContext: kubeCtx, Atespace: cmp.Or(atespace, "default"),
 			},
-			Image: strings.TrimSpace(t.image), CPU: t.cpu, Memory: t.memory, StartTimeout: t.startTimeout, Credentials: creds, EgressHosts: egress, Progress: t.progress,
+			Image: strings.TrimSpace(t.image), Workspace: strings.TrimSpace(t.workspace), CPU: t.cpu, Memory: t.memory, StartTimeout: t.startTimeout, Credentials: creds, EgressHosts: egress, Progress: t.progress,
 		})
 		return api, true, err
 	}

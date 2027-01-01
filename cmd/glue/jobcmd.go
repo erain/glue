@@ -76,6 +76,7 @@ func jobCommand(ctx context.Context, args []string, stdin io.Reader, stdout, std
 	fs.StringVar(&target.kubectx, "context", "", "Kubernetes context")
 	fs.StringVar(&target.atespace, "atespace", "", "AX atespace")
 	fs.StringVar(&target.image, "image", "", "AX task image")
+	fs.StringVar(&target.workspace, "workspace", "", "AX Workspace name to bind at /workspace")
 	fs.Var(&envs, "env", "env file path; repeatable")
 	repo, objective, baseRef, backend := fs.String("repo", "", "repo"), fs.String("objective", "", "objective"), fs.String("base", "", "base ref"), fs.String("backend", "", "backend")
 	provider, model, thinking := fs.String("provider", "", "provider"), new(string), fs.String("thinking", "", "thinking")

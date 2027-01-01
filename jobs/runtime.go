@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -256,13 +257,20 @@ func (m *Manager) pursue(ctx context.Context, id string, run *execution) (glue.G
 		return empty, err
 	}
 	checkerTools := tools // the checker audits; it does not ask the developer
+	mcpTools, closeMCP, mcpErr := LoadAXMCPTools(ctx, workspace.Path)
+	if mcpErr != nil {
+		log.Printf("jobs: load AX MCP tools: %v", mcpErr)
+	}
+	defer closeMCP()
 	tools = append(slices.Clone(tools), m.askUserTool(id, run))
+	tools = append(tools, mcpTools...)
 	options, err := providers.ThinkingOptions(job.Spec.Provider, job.Spec.Model, job.Spec.Thinking)
 	if err != nil {
 		return empty, err
 	}
 	caps := providers.CapabilitiesFor(job.Spec.Provider)
-	agent := glue.NewAgent(glue.AgentOptions{Provider: provider, Model: job.Spec.Model, Options: options, Tools: tools, WorkDir: workspace.Path, Store: filestore.New(filepath.Join(m.options.StateDir, "sessions")), Permission: jobPermission{manager: m, id: id, run: run}, SystemPrompt: coding.SystemPrompt(tools, caps.PromptVariant) + askUserPrompt, AutoContinue: caps.AutoContinue})
+	sysPrompt := coding.SystemPrompt(tools, caps.PromptVariant) + askUserPrompt + BuildSpaceContext(workspace.Path)
+	agent := glue.NewAgent(glue.AgentOptions{Provider: provider, Model: job.Spec.Model, Options: options, Tools: tools, WorkDir: workspace.Path, Store: filestore.New(filepath.Join(m.options.StateDir, "sessions")), Permission: jobPermission{manager: m, id: id, run: run}, SystemPrompt: sysPrompt, AutoContinue: caps.AutoContinue})
 	emit := func(typ string, payload any, phase string, iteration *int) {
 		run.mu.Lock()
 		defer run.mu.Unlock()
