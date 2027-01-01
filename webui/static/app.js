@@ -1,5 +1,6 @@
-import { fetchSession, login, logout, getCSRFToken, getAuthMode, setUnauthorizedHandler, apiRequest, apiText, apiPost, apiDelete } from "./api.js";
-export { fetchSession, login, logout, getCSRFToken, getAuthMode, apiRequest, apiText, apiPost, apiDelete };
+import { fetchSession, login, logout, getCSRFToken, getAuthMode, getSessionInfo, setUnauthorizedHandler, apiRequest, apiText, apiPost, apiDelete } from "./api.js";
+import { isGuestSession, canRole, formatGuestBanner, createShareWidget } from "./share.js";
+export { fetchSession, login, logout, getCSRFToken, getAuthMode, getSessionInfo, apiRequest, apiText, apiPost, apiDelete, isGuestSession, canRole, formatGuestBanner };
 
 const TRUNCATE_LIMIT = 4096;
 const REFRESH_MS = 10000;
@@ -315,7 +316,7 @@ export function setPermissionCardState(state, permId, nextState) {
   if (!entry) return;
   entry.stateBadge.className = `badge status-${nextState === "pending" ? "waiting_for_input" : nextState}`;
   entry.stateBadge.textContent = nextState;
-  if (entry.controlsEl) entry.controlsEl.hidden = nextState !== "pending";
+  if (entry.controlsEl) entry.controlsEl.hidden = state.canApprove === false || nextState !== "pending";
   state.syncPermissions?.();
 }
 
@@ -336,7 +337,8 @@ export function upsertPermissionCard(state, permId, req = {}, permState = "pendi
   const allowOnceBtn = el("button", { className: "btn", type: "button", "data-testid": "permission-allow-once", onclick: () => decide({ allow: true }, "allowed") }, "Allow once");
   const allowSessionBtn = el("button", { className: "btn btn-secondary", type: "button", "data-testid": "permission-allow-session", onclick: () => decide({ allow: true, remember_for: "session" }, "allowed") }, "Allow for session");
   const denyBtn = el("button", { className: "btn btn-danger", type: "button", "data-testid": "permission-deny", onclick: () => decide({ allow: false, reason: reasonInput.value.trim() || "permission denied by user" }, "denied") }, "Deny");
-  const controlsEl = el("div", { className: "permission-controls", "data-testid": "permission-controls", hidden: permState !== "pending" }, reasonInput, el("div", { className: "permission-buttons" }, allowOnceBtn, allowSessionBtn, denyBtn), errEl);
+  const canApprove = state.canApprove !== false;
+  const controlsEl = el("div", { className: "permission-controls", "data-testid": "permission-controls", hidden: !canApprove || permState !== "pending" }, reasonInput, el("div", { className: "permission-buttons" }, allowOnceBtn, allowSessionBtn, denyBtn), errEl);
   async function decide(payload, nextState) {
     if (!state.jobId) return;
     errEl.hidden = true;
@@ -550,7 +552,7 @@ export function renderResultPanel(panelEl, res, jobId) {
   const jid = res.job_id || jobId || "";
   const cost = formatCostUSD(res.usage, res.estimated_cost_usd ?? res.pricing);
   const prErrEl = el("p", { className: "error-text", "data-testid": "result-pr-error", hidden: true });
-  const canOpenPR = !res.pr_url && Boolean(res.branch) && (!res.base_sha || !res.head_sha || res.head_sha !== res.base_sha);
+  const canOpenPR = canRole(getSessionInfo(), "pr") && !res.pr_url && Boolean(res.branch) && (!res.base_sha || !res.head_sha || res.head_sha !== res.base_sha);
   const prBtn = canOpenPR ? el("button", { className: "btn", type: "button", "data-testid": "result-open-pr-btn", onclick: async () => {
     prErrEl.hidden = prBtn.disabled = true; prBtn.textContent = "Opening PR…";
     try { renderResultPanel(panelEl, { ...res, ...(await apiPost(`/v1/jobs/${encodeURIComponent(jid)}/pr`, {})) }, jid); }
@@ -721,6 +723,11 @@ async function renderJobDetail(root, jobId) {
   const steerCardEl = el("div", { className: "card composer-card", "data-testid": "steer-card" }, el("div", { className: "composer-top" }, steerHeadingEl, workspaceStatusEl, promoteBtn), promoteFormEl, steerFormEl, steerErrEl);
   const composerEl = el("div", { className: "workspace-composer", "data-testid": "workspace-composer" }, steerCardEl);
 
+  const session = getSessionInfo();
+  const guest = isGuestSession(session);
+  const shareWidget = canRole(session, "share") ? createShareWidget(jobId, el) : null;
+  const guestBadgeEl = guest ? el("span", { className: "badge guest-role-badge", "data-testid": "guest-role-badge" }, formatGuestBanner(session)) : null;
+
   function syncControls(st, reason = currentReason) {
     currentStatus = st;
     currentReason = reason;
@@ -729,17 +736,18 @@ async function renderJobDetail(root, jobId) {
     workspaceStatusEl.hidden = !wsText;
     workspaceStatusEl.className = `badge workspace-status ${waking || st === "running" ? "status-running" : st === "suspended" ? "status-suspended" : "status-achieved"}`;
     suspendedNoteEl.hidden = st !== "suspended";
-    cancelBtn.hidden = !active;
-    interruptBtn.hidden = st !== "running";
+    cancelBtn.hidden = !active || !canRole(session, "cancel");
+    interruptBtn.hidden = st !== "running" || !canRole(session, "message");
     if (!active) cancelDialogEl.hidden = true;
     checklistCardEl.hidden = currentMode === "interactive";
     detailGridEl.className = currentMode === "interactive" ? "detail-grid detail-grid-chat" : "detail-grid";
-    const canPromote = currentMode === "interactive" && (st === "waiting_for_input" || st === "suspended" || st === "created" || st === "interrupted" || st === "blocked");
-    promoteBtn.hidden = currentMode !== "interactive" || st === "achieved" || st === "canceled";
+    const canPromote = canRole(session, "promote") && currentMode === "interactive" && (st === "waiting_for_input" || st === "suspended" || st === "created" || st === "interrupted" || st === "blocked");
+    promoteBtn.hidden = !canRole(session, "promote") || currentMode !== "interactive" || st === "achieved" || st === "canceled";
     promoteBtn.disabled = !canPromote || waking;
     if (!canPromote) promoteOpen = false;
     promoteFormEl.hidden = !promoteOpen;
-    composerEl.hidden = steerCardEl.hidden = st === "achieved";
+    const canCompose = active ? canRole(session, "message") : (st !== "achieved" && canRole(session, "continue"));
+    composerEl.hidden = steerCardEl.hidden = !canCompose;
     const label = active ? "Send message" : "Continue with instructions";
     steerHeadingEl.textContent = currentMode === "interactive" && active ? "Workspace chat" : label;
     steerSubmitBtn.textContent = label;
@@ -753,6 +761,7 @@ async function renderJobDetail(root, jobId) {
 
   const state = createTranscriptState({
     jobId,
+    canApprove: canRole(session, "approve"),
     transcriptEl,
     initialLastSeq: Number(detail.last_seq || 0),
     statusFloorSeq: Number(detail.last_seq || 0),
@@ -799,15 +808,16 @@ async function renderJobDetail(root, jobId) {
   else if (detail.status === "waiting_for_input") await loadDiff(true);
 
   root.replaceChildren(el("section", { "data-testid": "job-detail-view" },
-    el("a", { className: "back-link", href: "#/", "data-testid": "back-to-jobs" }, "← All jobs"),
+    guest ? null : el("a", { className: "back-link", href: "#/", "data-testid": "back-to-jobs" }, "← All jobs"),
     bannerEl,
     questionHostEl,
     el("div", { className: "card", "data-testid": "job-header" },
-      el("div", { className: "detail-header-top" }, statusEl, detailObjectiveEl, cancelBtn),
+      el("div", { className: "detail-header-top" }, statusEl, detailObjectiveEl, guestBadgeEl, shareWidget?.button || null, cancelBtn),
       suspendedNoteEl,
       cancelDialogEl,
       el("div", { className: "detail-meta" }, iterEl, activityEl, el("span", { "data-testid": "detail-model" }, formatModel(detail.spec)), el("span", { "data-testid": "detail-repo" }, formatRepo(detail.spec)), usageEl, streamEl)
     ),
+    shareWidget?.drawer || null,
     resultPanelEl,
     diffCardEl,
     detailGridEl,
@@ -976,10 +986,20 @@ async function route() {
   const root = document.getElementById("app");
   if (!root) return;
   if (magicToken) try { await login(magicToken); } catch { renderLogin(); return; }
-  const session = getCSRFToken() ? { authenticated: true } : await fetchSession();
+  const session = getSessionInfo() || await fetchSession();
   if (!session) { renderLogin(); return; }
   if (session.login) sessionLogin = session.login;
-  setSessionBanner(sessionLogin && sessionLogin !== "dev-token" ? `Signed in as ${sessionLogin}` : "Authenticated");
+  setSessionBanner(isGuestSession(session) ? formatGuestBanner(session) : (sessionLogin && sessionLogin !== "dev-token" ? `Signed in as ${sessionLogin}` : "Authenticated"));
+  if (isGuestSession(session)) {
+    const scopedHash = `#/jobs/${encodeURIComponent(session.scoped_job_id)}`;
+    if (window.location.hash !== scopedHash) {
+      window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}${scopedHash}`);
+    }
+    await renderJobDetail(root, session.scoped_job_id).catch((err) => {
+      if (getCSRFToken()) root.replaceChildren(el("p", { className: "error-text" }, err.message));
+    });
+    return;
+  }
   if (window.location.hash === "#/new") {
     await renderNewJobView(root);
     return;

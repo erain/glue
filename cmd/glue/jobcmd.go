@@ -57,7 +57,7 @@ var (
 	errJobDetached           = errors.New("job attach detached")
 )
 
-const jobUsage = "Usage:\n  glue job <init|login|doctor|ui|submit|start|list|show|attach|logs|result|diff|pull|teleport|pr|compare|pick|answer|approve|deny|say|continue|cancel|delete|prune> [flags]"
+const jobUsage = "Usage:\n  glue job <init|login|doctor|ui|submit|start|list|show|attach|logs|result|diff|pull|teleport|pr|share|shares|unshare|compare|pick|answer|approve|deny|say|continue|cancel|delete|prune> [flags]"
 
 func jobCommand(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, httpClient httpDoer, newProvider ...providerFactory) error {
 	fs := flag.NewFlagSet("glue job", flag.ContinueOnError)
@@ -123,6 +123,8 @@ func jobCommand(ctx context.Context, args []string, stdin io.Reader, stdout, std
 	var verifyRaw repeatedStrings
 	fs.Var(&verifyRaw, "verify", "verification command")
 	uiListen, uiOpen, uiTunnel, uiTunnelToken := fs.String("listen", "127.0.0.1:0", "ui: TCP listen address"), fs.Bool("open", false, "ui: open magic link in default browser"), fs.Bool("tunnel", false, "ui: expose UI over cloudflared HTTPS tunnel with QR code"), fs.String("tunnel-token", "", "ui: Cloudflare Tunnel token")
+	shareRole, shareLabel, shareTTL := fs.String("role", "viewer", "share: role (viewer, participant, or editor)"), fs.String("label", "", "share: optional label"), fs.String("ttl", "", "share: expiration duration (e.g. 24h)")
+	shareAppOnly, shareQR := fs.Bool("app-only", false, "share: restrict link to Live App view"), fs.Bool("qr", false, "share: print terminal QR code for share URL")
 	if len(args) == 0 || args[0] == "-h" || args[0] == "-help" || args[0] == "--help" || args[0] == "help" {
 		printFlagSetUsage(fs, stdout, jobUsage)
 		return nil
@@ -174,6 +176,11 @@ func jobCommand(ctx context.Context, args []string, stdin io.Reader, stdout, std
 		return uerr
 	}
 	applyUserConfig(ucfg, set, &target, provider, model, thinking, deliver)
+	if sub == "share" || sub == "shares" || sub == "unshare" {
+		return runJobShareSubcommand(ctx, sub, pos, conn, ucfg, jobShareOpts{
+			role: *shareRole, label: *shareLabel, ttl: *shareTTL, appOnly: *shareAppOnly, qr: *shareQR, asJSON: *asJSON,
+		}, stdout, httpClient)
+	}
 	if sub == "submit" && *selectFlag {
 		if !jobIsTTY(stdin) || !jobIsTTY(stderr) {
 			return errors.New("--select requires terminal stdin and stderr; use glue models and --provider/--model/--thinking for scripts")

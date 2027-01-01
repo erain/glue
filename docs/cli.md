@@ -20,6 +20,7 @@ go install github.com/erain/glue/cmd/glue@latest
 | `glue job <list\|show\|attach\|logs\|result>` | Inspect status without waking suspended AX tasks, or stream live events (`Ctrl-C` detaches cleanly). |
 | `glue job <say\|answer\|approve\|deny>` | Steer a running maker (`--interrupt` cancels the active turn) or unblock a question/permission. |
 | `glue job <diff\|pull\|pr\|teleport>` | Inspect unified diff, pull branch/patch (`--apply`/`--checkout`), open a Draft PR, or teleport code + context into the local TUI. |
+| `glue job <share\|shares\|unshare>` | Create (`--role viewer\|participant\|editor`, `--app-only`, `--ttl`, `--qr`), list, or instantly revoke scoped zero-account share links on `glue-gateway`. |
 | `glue job <compare\|pick\|continue\|prune>` | Compare `--attempts N` runs, promote a winner, address PR review feedback (`--from-pr`), or clean up old sandboxes. |
 | `glue models [--provider <name>] [--json]` | List providers, curated models, defaults, and verified thinking levels offline. |
 | `glue serve` / `glue connect` | Run or attach to a local HTTP+SSE daemon (`--coding`, `--jobs`). |

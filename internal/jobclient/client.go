@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/erain/glue/daemon"
 	"github.com/erain/glue/internal/eventlog"
@@ -47,6 +48,30 @@ type envelope struct {
 	Job         jobs.Job              `json:"job"`
 	Jobs        []jobs.Job            `json:"jobs"`
 	Permissions []jobs.PermissionInfo `json:"permissions"`
+	Shares      []Share               `json:"shares"`
+}
+
+// Share describes one scoped zero-account share link returned by glue-gateway.
+type Share struct {
+	ID        string     `json:"id"`
+	JobID     string     `json:"job_id"`
+	Role      string     `json:"role"`
+	Label     string     `json:"label,omitempty"`
+	AppOnly   bool       `json:"app_only"`
+	CreatedBy string     `json:"created_by"`
+	CreatedAt time.Time  `json:"created_at"`
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+	RevokedAt *time.Time `json:"revoked_at,omitempty"`
+	Token     string     `json:"token,omitempty"`
+	URL       string     `json:"url,omitempty"`
+}
+
+// CreateShareRequest specifies options when creating a scoped share link.
+type CreateShareRequest struct {
+	Role    string `json:"role,omitempty"`
+	Label   string `json:"label,omitempty"`
+	AppOnly bool   `json:"app_only,omitempty"`
+	TTL     string `json:"ttl,omitempty"`
 }
 
 func NormalizeURL(raw string) string { return strings.TrimRight(strings.TrimSpace(raw), "/") }
@@ -155,6 +180,16 @@ func (c *Client) Continue(ctx context.Context, id, text string, maxIterations in
 func (c *Client) PromoteGoal(ctx context.Context, id string, req jobs.GoalPromoteRequest) (jobs.Job, error) {
 	out, err := doDecode[envelope](ctx, c, http.MethodPost, "/v1/jobs/"+url.PathEscape(id)+"/goal", req, http.StatusAccepted)
 	return out.Job, err
+}
+func (c *Client) CreateShare(ctx context.Context, id string, req CreateShareRequest) (Share, error) {
+	return doDecode[Share](ctx, c, http.MethodPost, "/v1/jobs/"+url.PathEscape(id)+"/shares", req, http.StatusCreated)
+}
+func (c *Client) ListShares(ctx context.Context, id string) ([]Share, error) {
+	out, err := doDecode[envelope](ctx, c, http.MethodGet, "/v1/jobs/"+url.PathEscape(id)+"/shares", nil, http.StatusOK)
+	return out.Shares, err
+}
+func (c *Client) RevokeShare(ctx context.Context, id, shareID string) error {
+	return c.doJSON(ctx, http.MethodDelete, "/v1/jobs/"+url.PathEscape(id)+"/shares/"+url.PathEscape(shareID), nil, http.StatusOK, nil)
 }
 
 // Patch returns the job's binary git diff from its base to its final commit.
