@@ -334,7 +334,7 @@ func allowGuestJobAction(sess Session, method, sub string, parts []string, purge
 	}
 	if sess.AppOnly {
 		switch method + " " + sub {
-		case "GET ":
+		case "GET ", "GET app-info":
 			return true
 		case "GET events", "POST messages", "POST answers":
 			return sess.Role == ShareRoleParticipant || sess.Role == ShareRoleEditor
@@ -343,7 +343,7 @@ func allowGuestJobAction(sess Session, method, sub string, parts []string, purge
 		}
 	}
 	switch method + " " + sub {
-	case "GET ", "GET events", "GET permissions", "GET patch", "GET result":
+	case "GET ", "GET events", "GET permissions", "GET patch", "GET result", "GET app-info":
 		return sess.Role == ShareRoleViewer || sess.Role == ShareRoleParticipant || sess.Role == ShareRoleEditor
 	case "POST messages", "POST answers":
 		return sess.Role == ShareRoleParticipant || sess.Role == ShareRoleEditor

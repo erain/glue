@@ -148,6 +148,14 @@ Owners can invite collaborators into a single workspace without requiring a GitH
 | `editor` | `participant` + `permissions/decision`, `start`, `continue`, `goal`, `pr`, `DELETE` (cancel) | `DELETE ?purge=true`, shares management, tokens, creating jobs, other jobs |
 | `app_only: true` | `GET /v1/jobs/{id}` (plus `POST /messages`, `POST /answers`, `GET /events` for `participant`/`editor`) and `/apps/{id}/` | `GET /v1/jobs`, `patch`, `result`, `permissions`, `pr`, `goal`, `continue`, `DELETE`, shares, other jobs |
 
+## Live Sandbox Apps (`/apps/{id}/`)
+
+Any job workspace can host an interactive web micro-app under `.glue/app/`:
+
+- **Static + KV mode (zero server process):** Place `index.html` (plus any CSS/JS assets) in `<workspace>/.glue/app/`. `glue serve` serves static files strictly confined via `os.OpenRoot` (blocking `..` and symlink escapes) and provides a durable JSON KV store at relative `./kv` and `./kv/{key}` persisted atomically in `.glue/app/data.json` (surviving AX `SuspendTask`/`ResumeTask`).
+- **Dynamic port mode:** Place `.glue/app/app.json` (`{"title": "...", "port": 3000, "entry": "/"}`) to proxy `/apps/{id}/*` directly to `<task>:3000` over `atenet-router` (port `8080` is reserved and rejected).
+- **Serverless auto-wakeup & security isolation:** Visiting `/apps/{id}/` deduplicates concurrent wakeups (`wakeIfSuspended`), resumes suspended or finished AX tasks automatically, resets idle timers, strips visitor `Cookie`/`Authorization`/`Cf-Access-Jwt-Assertion`/`X-Glue-CSRF` headers before forwarding into the sandbox, strips `Set-Cookie` from sandbox responses, enforces `Content-Security-Policy` (`frame-ancestors 'self'; base-uri 'self'; form-action 'self'`) + `X-Content-Type-Options: nosniff`, and restricts `viewer` share guests to read-only `GET`/`HEAD`.
+
 ## Cloudflare Access (Recommended), GitHub OAuth, and Personal API Tokens
 
 0. **Cloudflare Access (`auth.mode: cloudflare-access`, zero OAuth App setup):** Protect `<public_url>` with a Cloudflare Zero Trust Self-hosted Application and set `team_domain` + `aud` (plus optional `allowed_emails`). `glue-gateway` verifies `Cf-Access-Jwt-Assertion` (`RS256`/`ES256`) against cached JWKS keys and mints the `HttpOnly` `glue_session` cookie + `csrf_token` automatically on `GET /v1/session` with zero second login prompt.

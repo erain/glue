@@ -278,7 +278,19 @@ func (s *Server) handleJobs(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write(patch)
 			return
+		case "app-info":
+			s.handleJobAppInfo(w, r, job)
+			return
+		case "app":
+			s.handleJobApp(w, r, job, "/")
+			return
 		}
+	}
+	if len(parts) > 2 && parts[1] == "app" {
+		prefix := "/v1/jobs/" + id + "/app"
+		rel := strings.TrimPrefix(r.URL.Path, prefix)
+		s.handleJobApp(w, r, job, rel)
+		return
 	}
 	if len(parts) == 4 && parts[1] == "permissions" && parts[2] != "" && parts[3] == "decision" {
 		if !jobMethod(w, r, http.MethodPost) {

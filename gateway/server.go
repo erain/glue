@@ -47,28 +47,30 @@ var gatewayRoutes = []Route{
 	{http.MethodGet, "/v1/jobs/{id}", false}, {http.MethodDelete, "/v1/jobs/{id}", false}, {http.MethodPost, "/v1/jobs/{id}/start", false},
 	{http.MethodGet, "/v1/jobs/{id}/shares", false}, {http.MethodPost, "/v1/jobs/{id}/shares", false}, {http.MethodDelete, "/v1/jobs/{id}/shares/{shareID}", false},
 	{http.MethodGet, "/v1/jobs/{id}/permissions", false}, {http.MethodPost, "/v1/jobs/{id}/permissions/{permID}/decision", false},
-	{http.MethodGet, "/v1/jobs/{id}/result", false}, {http.MethodGet, "/v1/jobs/{id}/patch", false}, {http.MethodPost, "/v1/jobs/{id}/pr", false}, {http.MethodGet, "/v1/jobs/{id}/events", false}, {http.MethodPost, "/v1/jobs/{id}/messages", false}, {http.MethodPost, "/v1/jobs/{id}/continue", false},
+	{http.MethodGet, "/v1/jobs/{id}/result", false}, {http.MethodGet, "/v1/jobs/{id}/patch", false}, {http.MethodGet, "/v1/jobs/{id}/app-info", false}, {http.MethodGet, "/apps/{id}/", false}, {http.MethodPost, "/v1/jobs/{id}/pr", false}, {http.MethodGet, "/v1/jobs/{id}/events", false}, {http.MethodPost, "/v1/jobs/{id}/messages", false}, {http.MethodPost, "/v1/jobs/{id}/continue", false},
 	{http.MethodPost, "/v1/jobs/{id}/answers", false}, {http.MethodPost, "/v1/jobs/{id}/goal", false},
 }
 
 // Server serves the glue-gateway HTTP API, upstream SSE proxy, and browser UI.
 type Server struct {
-	cfg      Config
-	reg      *Registry
-	cfAccess *cfAccessVerifier
-	backends map[string]Backend
-	ctx      context.Context
-	cancel   context.CancelFunc
-	wg       sync.WaitGroup
-	mu       sync.Mutex
-	sweepMu  sync.Mutex
-	watchers map[string]bool
-	viewers  map[string]int
-	waiting  map[string]time.Time
-	remap    map[string]string
-	orphans  []string
-	rateHits map[string][]time.Time
-	notify   chan struct{}
+	cfg       Config
+	reg       *Registry
+	cfAccess  *cfAccessVerifier
+	backends  map[string]Backend
+	ctx       context.Context
+	cancel    context.CancelFunc
+	wg        sync.WaitGroup
+	mu        sync.Mutex
+	sweepMu   sync.Mutex
+	watchers  map[string]bool
+	viewers   map[string]int
+	waiting   map[string]time.Time
+	remap     map[string]string
+	wakeLocks map[string]*sync.Mutex
+	appCache  map[string]daemon.AppInfo
+	orphans   []string
+	rateHits  map[string][]time.Time
+	notify    chan struct{}
 }
 
 // Routes returns a copy of all HTTP routes registered on the gateway Server.
@@ -329,13 +331,16 @@ func (s *Server) ensureWatcher(jobID string, b Backend) {
 }
 
 func (s *Server) wakeIfSuspended(ctx context.Context, id, reason string) error {
+	lk := s.jobWakeLock(id)
+	lk.Lock()
+	defer lk.Unlock()
 	rec, err := s.reg.GetJob(ctx, id)
 	if err != nil {
 		return err
 	}
 	b := s.backends[rec.Backend]
 	sb, ok := b.(Suspender)
-	if !ok || (rec.Status != jobs.Suspended && !(isTerminal(rec.Status) && rec.StatusReason == "finished" && reason == "continue")) {
+	if !ok || (rec.Status != jobs.Suspended && !(isTerminal(rec.Status) && rec.StatusReason == "finished" && (reason == "continue" || reason == "app_visit"))) {
 		return nil
 	}
 	rctx, cancel := context.WithTimeout(ctx, s.cfg.ResumeTimeout)
@@ -343,6 +348,7 @@ func (s *Server) wakeIfSuspended(ctx context.Context, id, reason string) error {
 	if err := sb.Resume(rctx, rec.BackendRef); err != nil {
 		return err
 	}
+	s.touchActivity(id)
 	err = s.gwEvent(ctx, id, "task_resumed", reason)
 	s.ensureWatcher(id, b)
 	return err
@@ -522,7 +528,7 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) (Session, boo
 		if sess, err := s.reg.AuthenticateSession(r.Context(), c.Value, s.cfg.Auth.SessionIdleTTL); err == nil {
 			ownerOK := !sess.IsGuest() && (s.cfg.Auth.Mode != "cloudflare-access" || wantLogin != "") && s.isAllowedLogin(sess.Login) && (wantLogin == "" || sess.Login == wantLogin)
 			if sess.IsGuest() || ownerOK {
-				if r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions || eqToken(r.Header.Get("X-Glue-CSRF"), sess.CSRFToken) {
+				if r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions || eqToken(r.Header.Get("X-Glue-CSRF"), sess.CSRFToken) || isSameOriginAppMutation(r) {
 					return sess, true
 				}
 				writeErr(w, http.StatusForbidden, "forbidden", "missing or invalid CSRF token")
@@ -652,6 +658,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.HasPrefix(r.URL.Path, "/s/") {
 		s.handleShareEntry(w, r)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/apps/") {
+		s.handleLiveApp(w, r)
 		return
 	}
 	if !strings.HasPrefix(r.URL.Path, "/v1/") {
@@ -887,6 +897,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			_ = s.reg.SaveResult(r.Context(), id, res)
 		}
 		respond(w, http.StatusOK, res, err)
+	case "GET app-info":
+		s.handleJobAppInfo(w, r, rec, b)
 	case "GET patch":
 		patch, err := os.ReadFile(filepath.Join(s.cfg.StateDir, "patches", id+".patch"))
 		if err != nil {
