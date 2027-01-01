@@ -124,12 +124,29 @@ For `type: ax` backends, `glue-gateway` delegates to `internal/axbackend.Backend
 
 ## SQLite Registry and Event Cache
 
-`OpenRegistry(state_dir)` opens `<state_dir>/events.sqlite` (WAL mode) with four tables:
+`OpenRegistry(state_dir)` opens `<state_dir>/events.sqlite` (WAL mode) with five tables:
 
 - `jobs(id, backend, backend_ref, owner, spec_json, status, created_at, updated_at, last_seq, result_json)`: tracks each gateway-allocated job ID, owning backend, owning user login (`owner`), job specification, derived lifecycle status, highest mirrored sequence number, and cached completion `jobs.Result`.
 - `events(run_id, seq, payload_json, PRIMARY KEY(run_id, seq))`: stores an immutable copy of every `eventlog.Envelope` streamed from the backend.
-- `sessions(id, login, github_id, csrf_token, created_at, last_seen_at, expires_at)`: stores server-side browser sessions with random 256-bit IDs, `HttpOnly; Secure; SameSite=Lax` cookies, 7-day absolute TTL, 24-hour idle TTL, and `X-Glue-CSRF` double-submit enforcement.
+- `sessions(id, login, github_id, csrf_token, role, scoped_job_id, share_id, app_only, created_at, last_seen_at, expires_at)`: stores server-side browser sessions (both owner sessions and scoped share-link guest sessions) with random 256-bit IDs, `HttpOnly; Secure; SameSite=Lax` cookies, 7-day absolute TTL, 24-hour idle TTL, and `X-Glue-CSRF` double-submit enforcement.
 - `api_tokens(id, name, owner, token_hash, prefix, created_at, last_used_at)`: stores SHA-256-hashed personal API tokens for CLI `Authorization: Bearer <token>` authentication.
+- `shares(id, job_id, role, label, token_hash, app_only, created_by, created_at, expires_at, revoked_at)`: stores SHA-256-hashed scoped zero-account share links with optional TTL expiration and instant revocation.
+
+## Scoped Zero-Account Share Links
+
+Owners can invite collaborators into a single workspace without requiring a GitHub or Cloudflare Access account:
+
+- `POST /v1/jobs/{id}/shares`: owner-only; creates a share link (`{"role":"viewer|participant|editor","label":"...","app_only":false,"ttl":"24h"}`) and returns a one-time `/s/<token>` URL. Raw tokens are never stored in SQLite and are redacted in access logs (`/s/[REDACTED]`).
+- `GET /v1/jobs/{id}/shares`: owner-only; lists active and revoked share metadata (never returns raw tokens).
+- `DELETE /v1/jobs/{id}/shares/{share_id}`: owner-only; revokes the share and immediately deletes all active guest sessions minted from it (`401` on next request).
+- `GET /s/{token}`: public guest entry; validates the share token, mints a scoped `HttpOnly; SameSite=Lax` `glue_session` cookie (bound to `(job_id, role, share_id, app_only)`), and redirects to `/#/jobs/{id}` (or `/apps/{id}/` when `app_only: true`). Guests may also authenticate API calls with `Authorization: Bearer share_<token>`.
+
+| Role | Allowed on scoped job | Forbidden (`403`) |
+| :--- | :--- | :--- |
+| `viewer` | `GET` job, events, permissions, patch, result; scoped `GET /v1/jobs` | All mutations (`messages`, `answers`, `permissions/decision`, `goal`, `continue`, `pr`, `DELETE`), shares, tokens, other jobs |
+| `participant` | `viewer` + `POST /messages`, `POST /answers` | `permissions/decision`, `goal`, `continue`, `pr`, `DELETE`, shares, tokens, other jobs |
+| `editor` | `participant` + `permissions/decision`, `start`, `continue`, `goal`, `pr`, `DELETE` (cancel) | `DELETE ?purge=true`, shares management, tokens, creating jobs, other jobs |
+| `app_only: true` | `GET /v1/jobs/{id}` (plus `POST /messages`, `POST /answers`, `GET /events` for `participant`/`editor`) and `/apps/{id}/` | `GET /v1/jobs`, `patch`, `result`, `permissions`, `pr`, `goal`, `continue`, `DELETE`, shares, other jobs |
 
 ## Cloudflare Access (Recommended), GitHub OAuth, and Personal API Tokens
 

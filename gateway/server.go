@@ -40,11 +40,12 @@ type Route struct {
 
 var gatewayRoutes = []Route{
 	{http.MethodGet, "/", true}, {http.MethodGet, "/index.html", true}, {http.MethodGet, "/static/app.js", true}, {http.MethodGet, "/static/api.js", true}, {http.MethodGet, "/static/app.css", true},
-	{http.MethodGet, "/healthz", true}, {http.MethodGet, "/auth/github/login", true}, {http.MethodGet, "/auth/github/callback", true},
+	{http.MethodGet, "/healthz", true}, {http.MethodGet, "/auth/github/login", true}, {http.MethodGet, "/auth/github/callback", true}, {http.MethodGet, "/s/{token}", true},
 	{http.MethodGet, "/v1/health", false}, {http.MethodGet, "/v1/session", false}, {http.MethodGet, "/v1/me", false}, {http.MethodGet, "/v1/models", false}, {http.MethodPost, "/v1/session/login", false}, {http.MethodPost, "/v1/session/logout", false},
 	{http.MethodGet, "/v1/tokens", false}, {http.MethodPost, "/v1/tokens", false}, {http.MethodDelete, "/v1/tokens/{id}", false},
 	{http.MethodGet, "/v1/backends", false}, {http.MethodGet, "/v1/diagnostics", false}, {http.MethodGet, "/v1/jobs", false}, {http.MethodPost, "/v1/jobs", false},
 	{http.MethodGet, "/v1/jobs/{id}", false}, {http.MethodDelete, "/v1/jobs/{id}", false}, {http.MethodPost, "/v1/jobs/{id}/start", false},
+	{http.MethodGet, "/v1/jobs/{id}/shares", false}, {http.MethodPost, "/v1/jobs/{id}/shares", false}, {http.MethodDelete, "/v1/jobs/{id}/shares/{shareID}", false},
 	{http.MethodGet, "/v1/jobs/{id}/permissions", false}, {http.MethodPost, "/v1/jobs/{id}/permissions/{permID}/decision", false},
 	{http.MethodGet, "/v1/jobs/{id}/result", false}, {http.MethodGet, "/v1/jobs/{id}/patch", false}, {http.MethodPost, "/v1/jobs/{id}/pr", false}, {http.MethodGet, "/v1/jobs/{id}/events", false}, {http.MethodPost, "/v1/jobs/{id}/messages", false}, {http.MethodPost, "/v1/jobs/{id}/continue", false},
 	{http.MethodPost, "/v1/jobs/{id}/answers", false}, {http.MethodPost, "/v1/jobs/{id}/goal", false},
@@ -507,19 +508,26 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) (Session, boo
 			return Session{Login: "dev-token"}, true
 		}
 		if strings.HasPrefix(got, "Bearer ") && raw != "" {
-			if tok, err := s.reg.AuthenticateToken(r.Context(), raw); err == nil && s.isAllowedLogin(tok.Owner) {
+			if strings.HasPrefix(raw, "share_") {
+				if sh, err := s.reg.AuthenticateShare(r.Context(), raw); err == nil {
+					return Session{Login: "share:" + sh.ID, Role: sh.Role, ScopedJobID: sh.JobID, ShareID: sh.ID, AppOnly: sh.AppOnly}, true
+				}
+			} else if tok, err := s.reg.AuthenticateToken(r.Context(), raw); err == nil && s.isAllowedLogin(tok.Owner) {
 				return Session{Login: tok.Owner}, true
 			}
 		}
 	} else if wantLogin, ok = s.verifyCFAccess(w, r); !ok {
 		return Session{}, false
-	} else if c, err := r.Cookie("glue_session"); err == nil && (s.cfg.Auth.Mode != "cloudflare-access" || wantLogin != "") {
-		if sess, err := s.reg.AuthenticateSession(r.Context(), c.Value, s.cfg.Auth.SessionIdleTTL); err == nil && s.isAllowedLogin(sess.Login) && (wantLogin == "" || sess.Login == wantLogin) {
-			if r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions || eqToken(r.Header.Get("X-Glue-CSRF"), sess.CSRFToken) {
-				return sess, true
+	} else if c, err := r.Cookie("glue_session"); err == nil {
+		if sess, err := s.reg.AuthenticateSession(r.Context(), c.Value, s.cfg.Auth.SessionIdleTTL); err == nil {
+			ownerOK := !sess.IsGuest() && (s.cfg.Auth.Mode != "cloudflare-access" || wantLogin != "") && s.isAllowedLogin(sess.Login) && (wantLogin == "" || sess.Login == wantLogin)
+			if sess.IsGuest() || ownerOK {
+				if r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions || eqToken(r.Header.Get("X-Glue-CSRF"), sess.CSRFToken) {
+					return sess, true
+				}
+				writeErr(w, http.StatusForbidden, "forbidden", "missing or invalid CSRF token")
+				return Session{}, false
 			}
-			writeErr(w, http.StatusForbidden, "forbidden", "missing or invalid CSRF token")
-			return Session{}, false
 		}
 	}
 	if wantLogin != "" {
@@ -580,7 +588,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w = recW
 	defer func() {
 		host, _, _ := net.SplitHostPort(r.RemoteAddr)
-		log.Printf("gateway: access method=%s path=%s status=%d duration_ms=%d remote_ip=%s", r.Method, r.URL.Path, recW.status, s.cfg.Now().Sub(start).Milliseconds(), cmp.Or(host, r.RemoteAddr, "local"))
+		logPath := r.URL.Path
+		if strings.HasPrefix(logPath, "/s/") {
+			logPath = "/s/[REDACTED]"
+		}
+		log.Printf("gateway: access method=%s path=%s status=%d duration_ms=%d remote_ip=%s", r.Method, logPath, recW.status, s.cfg.Now().Sub(start).Milliseconds(), cmp.Or(host, r.RemoteAddr, "local"))
 	}()
 	if s.isHTTPS(r) {
 		w.Header().Set("Strict-Transport-Security", HSTSHeader)
@@ -638,6 +650,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "authenticated": true, "auth_mode": s.cfg.Auth.Mode, "login": sess.Login, "csrf_token": sess.CSRFToken})
 		return
 	}
+	if strings.HasPrefix(r.URL.Path, "/s/") {
+		s.handleShareEntry(w, r)
+		return
+	}
 	if !strings.HasPrefix(r.URL.Path, "/v1/") {
 		writeErr(w, http.StatusNotFound, "not_found", "route not found")
 		return
@@ -649,7 +665,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	r = r.WithContext(WithOwner(r.Context(), sess.Login))
 	switch r.Method + " " + r.URL.Path {
 	case "GET /v1/session", "GET /v1/me":
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "authenticated": true, "auth_mode": s.cfg.Auth.Mode, "login": sess.Login, "github_id": sess.GitHubID, "csrf_token": sess.CSRFToken})
+		resp := map[string]any{"ok": true, "authenticated": true, "auth_mode": s.cfg.Auth.Mode, "login": sess.Login, "github_id": sess.GitHubID, "csrf_token": sess.CSRFToken, "role": sess.EffectiveRole(), "app_only": sess.AppOnly}
+		if sess.ScopedJobID != "" {
+			resp["scoped_job_id"] = sess.ScopedJobID
+		}
+		writeJSON(w, http.StatusOK, resp)
 		return
 	case "POST /v1/session/logout":
 		if c, err := r.Cookie("glue_session"); err == nil {
@@ -659,10 +679,18 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 		return
 	case "GET /v1/tokens":
+		if sess.IsGuest() {
+			writeErr(w, http.StatusForbidden, "forbidden", "owner authentication required")
+			return
+		}
 		toks, err := s.reg.ListTokens(r.Context(), sess.Login)
 		respond(w, http.StatusOK, map[string]any{"tokens": toks}, err)
 		return
 	case "POST /v1/tokens":
+		if sess.IsGuest() {
+			writeErr(w, http.StatusForbidden, "forbidden", "owner authentication required")
+			return
+		}
 		var body struct{ Name string }
 		if err := json.NewDecoder(r.Body).Decode(&body); isTooLarge(w, err) {
 			return
@@ -674,18 +702,47 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, daemon.ModelCatalog())
 		return
 	case "GET /v1/backends":
+		if sess.IsGuest() {
+			writeErr(w, http.StatusForbidden, "forbidden", "owner authentication required")
+			return
+		}
 		writeJSON(w, http.StatusOK, map[string]any{"backends": s.cfg.Backends, "default_backend": s.cfg.DefaultBackend})
 		return
 	case "GET /v1/diagnostics":
+		if sess.IsGuest() {
+			writeErr(w, http.StatusForbidden, "forbidden", "owner authentication required")
+			return
+		}
 		writeJSON(w, http.StatusOK, map[string]any{"orphan_tasks": s.reconcileOrphans(r.Context())})
 		return
 	case "GET /v1/jobs":
+		if sess.IsGuest() {
+			if sess.AppOnly {
+				writeErr(w, http.StatusForbidden, "forbidden", "app-only share cannot list jobs")
+				return
+			}
+			rec, err := s.reg.GetJob(r.Context(), sess.ScopedJobID)
+			if err != nil {
+				respond(w, http.StatusOK, map[string]any{"jobs": []jobs.Job{}}, err)
+				return
+			}
+			list := []jobs.Job{}
+			if st := jobs.Status(r.URL.Query().Get("status")); st == "" || rec.Status == st {
+				list = append(list, rec.Job())
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"jobs": list})
+			return
+		}
 		s.sweepRetention(r.Context())
 		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 		list, err := s.reg.QueryJobs(r.Context(), jobs.Filter{Status: jobs.Status(r.URL.Query().Get("status")), Limit: cmp.Or(limit, 50), Before: r.URL.Query().Get("before")})
 		respond(w, http.StatusOK, map[string]any{"jobs": list}, err)
 		return
 	case "POST /v1/jobs":
+		if sess.IsGuest() {
+			writeErr(w, http.StatusForbidden, "forbidden", "owner authentication required")
+			return
+		}
 		start, err := false, error(nil)
 		if raw := r.URL.Query().Get("start"); raw != "" {
 			if start, err = strconv.ParseBool(raw); err != nil {
@@ -740,6 +797,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/v1/tokens/") {
+		if sess.IsGuest() {
+			writeErr(w, http.StatusForbidden, "forbidden", "owner authentication required")
+			return
+		}
 		id := strings.TrimPrefix(r.URL.Path, "/v1/tokens/")
 		respond(w, http.StatusOK, map[string]any{"id": id, "revoked": true}, s.reg.RevokeToken(r.Context(), sess.Login, id))
 		return
@@ -750,11 +811,22 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	parts := strings.Split(strings.Trim(strings.TrimPrefix(r.URL.Path, "/v1/jobs/"), "/"), "/")
 	id, sub := parts[0], strings.Join(parts[1:], "/")
+	purge, _ := strconv.ParseBool(r.URL.Query().Get("purge"))
+	if sess.IsGuest() {
+		if sess.ScopedJobID != id {
+			writeErr(w, http.StatusForbidden, "forbidden", "share session is scoped to another job")
+			return
+		}
+		if !allowGuestJobAction(sess, r.Method, sub, parts, purge) {
+			writeErr(w, http.StatusForbidden, "forbidden", "insufficient share role")
+			return
+		}
+	}
 	if r.Method == http.MethodGet && sub == "" {
 		s.sweepRetention(r.Context())
 	}
 	rec, err := s.reg.GetJob(r.Context(), id)
-	if err == nil && rec.Owner != "" && rec.Owner != sess.Login {
+	if !sess.IsGuest() && err == nil && rec.Owner != "" && rec.Owner != sess.Login {
 		err = sql.ErrNoRows
 	}
 	if err != nil {
@@ -763,6 +835,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	b := s.backends[rec.Backend]
 	switch r.Method + " " + sub {
+	case "GET shares":
+		s.handleListShares(w, r, id)
+	case "POST shares":
+		s.handleCreateShare(w, r, sess, id)
 	case "GET ":
 		if _, isAX := b.(*axbackend.Backend); isAX && !isTerminal(rec.Status) && rec.Status != jobs.Suspended && !rec.TaskDeleted {
 			if st, serr := b.Status(r.Context(), id); serr == nil && st != "" && st != rec.Status {
@@ -917,6 +993,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	default:
+		if r.Method == http.MethodDelete && len(parts) == 3 && parts[1] == "shares" && parts[2] != "" {
+			s.handleRevokeShare(w, r, id, parts[2])
+			return
+		}
 		if r.Method == http.MethodPost && (sub == "messages" || sub == "continue" || sub == "answers" || sub == "goal" || (len(parts) == 4 && parts[1] == "permissions" && parts[3] == "decision")) {
 			body, err := io.ReadAll(r.Body)
 			if isTooLarge(w, err) {
