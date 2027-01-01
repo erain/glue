@@ -22,12 +22,13 @@ Start here to find the right guide for using the **Glue coding agent** (`cmd/glu
 
 ## Architecture Decision Records & Roadmaps
 
-- **[`adr/`](adr/)** — Numbered Architecture Decision Records (`ADR-0001` through `ADR-0021`), including:
+- **[`adr/`](adr/)** — Numbered Architecture Decision Records (`ADR-0001` through `ADR-0022`), including:
   - [ADR-0014: Coding Agent TUI](adr/0014-coding-agent-tui.md) · [ADR-0015: Session Tree](adr/0015-session-tree.md) · [ADR-0016: Goal Loop](adr/0016-goal-loop.md)
   - [ADR-0017: Loop Retry & Overflow Recovery](adr/0017-loop-retry-overflow-recovery.md)
-  - [ADR-0020: AX-First Direct Execution](adr/0020-ax-first-direct-execution.md) · [ADR-0021: Opt-In Cluster Gateway & Cloudflare Access](adr/0021-opt-in-cluster-gateway-cloudflare-access.md)
+  - [ADR-0020: AX-First Direct Execution](adr/0020-ax-first-direct-execution.md) · [ADR-0021: Opt-In Cluster Gateway & Cloudflare Access](adr/0021-opt-in-cluster-gateway-cloudflare-access.md) · [ADR-0022: Shared Spaces, Zero-Secret Gateway & Live Apps](adr/0022-shared-spaces-zero-secret-gateway-and-live-apps.md)
 - **[Project Plan](project-plan.md)** — Product direction and execution boundaries (`#392`).
-- **Historical Design & Showcase Records** (kept as engineering evidence):
+- **Design Docs & Historical Records** (kept as engineering evidence):
+  - [Phase 5 Shared Spaces Design](remote-mode-phase5-shared-spaces.md) (`#675`)
   - [Demo: Use AX to Develop AX](demo-ax-develops-ax.md) · [Manual AX Runbook](runbooks/ax-manual-job.md)
   - [Remote Mode Roadmap](remote-mode-roadmap.md) · [Phase 3 UX Design](remote-mode-phase3-design.md) · [Phase 4 Anywhere UX Design](remote-mode-phase4-ux.md)
   - [Coding Harness Analysis](coding-harness-roadmap.md) · [Flue Gap Analysis](flue-gap-analysis.md) · [Issue Automation](issue-automation.md)

@@ -50,7 +50,13 @@ Phase 4 ([remote-mode-phase4-ux.md](remote-mode-phase4-ux.md),
 [ADR-0021](adr/0021-opt-in-cluster-gateway-cloudflare-access.md),
 [#623](https://github.com/erain/glue/issues/623), 2026-11-15) is also shipped
 under [#402](https://github.com/erain/glue/issues/402), verified end to end on
-`kind-glue-ax` by `scripts/demo/anywhere.sh`. The
+`kind-glue-ax` by `scripts/demo/anywhere.sh`. Phase 5
+([remote-mode-phase5-shared-spaces.md](remote-mode-phase5-shared-spaces.md),
+[ADR-0022](adr/0022-shared-spaces-zero-secret-gateway-and-live-apps.md),
+[#675](https://github.com/erain/glue/issues/675), 2027-01-01) is the active
+workstream delivering Shared Agent Spaces, zero-secret AX `Gateway` credential
+injection, serverless Live Sandbox Apps, and portable open-file Skills/MCP on
+`google/ax` `main` (`v0.5`-track, Agent Substrate `v1.1.0`). The
 2026-11-07 planning steps below record how the initial roadmap was produced:
 
 This is the plan for producing that roadmap, not an implementation backlog.
