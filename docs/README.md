@@ -6,7 +6,8 @@ Start here to find the right guide for using the **Glue coding agent** (`cmd/glu
 
 | Guide | What it covers |
 | :--- | :--- |
-| **[Remote Quickstart](remote-quickstart.md)** | Run your first remote job on AX in 5 minutes: `glue job init`, `--snapshot`, phone `ntfy` push, `glue remote setup`, and `glue job teleport`. |
+| **[Zero-to-One K8s Shared Spaces Tutorial](https://glue-coding.vercel.app/tutorial)** | Interactive web walkthrough: install Agent Substrate `v1.1.0` + AX `main` on Kubernetes, deploy zero-secret `glue-gateway`, build & share Live Sandbox Apps, and teleport home. |
+| **[Remote Quickstart](remote-quickstart.md)** | Run your first remote job on AX in 5 minutes: `glue job init`, `--snapshot`, phone `ntfy` push, `glue remote setup`, Shared Spaces, and `glue job teleport`. |
 | **[CLI, TUI & Local Goals](cli.md)** | Complete command map, interactive TUI slash commands & hotkeys, local `/goal` worktrees, model/thinking selection, coding tools, and harness reliability. |
 | **[Remote Jobs Reference](jobs.md)** | `jobs.Spec`, `.glue/remote.yaml` repo config, `setup`/`verify`/delivery lifecycle, `--attempts`/`compare`/`pick`, `--issue`, and `continue --from-pr`. |
 | **[Permission Policies](policies.md)** | `auto`, `workspace-auto`, `ask-all`, `yolo`, and custom YAML policy files (`--policy-file`). |

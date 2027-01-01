@@ -28,7 +28,7 @@ go get github.com/erain/glue
 
 ## The `glue` CLI
 
-Start with the **5-minute walkthrough → [docs/remote-quickstart.md](docs/remote-quickstart.md)**, or see the full command, TUI, and flag reference in **[docs/cli.md](docs/cli.md)**.
+Start with the **[Zero-to-One Kubernetes Shared Spaces Tutorial](https://glue-coding.vercel.app/tutorial)** or the **5-minute CLI walkthrough → [docs/remote-quickstart.md](docs/remote-quickstart.md)**, and see the full command, TUI, and flag reference in **[docs/cli.md](docs/cli.md)**.
 
 ### Remote on AX (close the laptop, ship verified PRs)
 
