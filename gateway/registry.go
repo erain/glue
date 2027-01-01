@@ -23,8 +23,9 @@ import (
 
 const (
 	registrySchema = `CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, backend TEXT NOT NULL, backend_ref TEXT NOT NULL, owner TEXT NOT NULL, spec_json TEXT NOT NULL, status TEXT NOT NULL, status_reason TEXT NOT NULL DEFAULT '', task_deleted INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, last_seq INTEGER NOT NULL, upstream_seq INTEGER NOT NULL DEFAULT 0, result_json TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, login TEXT NOT NULL, github_id INTEGER NOT NULL, csrf_token TEXT NOT NULL, created_at TEXT NOT NULL, last_seen_at TEXT NOT NULL, expires_at TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS api_tokens (id TEXT PRIMARY KEY, name TEXT NOT NULL, owner TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, prefix TEXT NOT NULL, created_at TEXT NOT NULL, last_used_at TEXT NOT NULL DEFAULT '');`
+CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, login TEXT NOT NULL, github_id INTEGER NOT NULL, csrf_token TEXT NOT NULL, role TEXT NOT NULL DEFAULT '', scoped_job_id TEXT NOT NULL DEFAULT '', share_id TEXT NOT NULL DEFAULT '', app_only INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, last_seen_at TEXT NOT NULL, expires_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS api_tokens (id TEXT PRIMARY KEY, name TEXT NOT NULL, owner TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, prefix TEXT NOT NULL, created_at TEXT NOT NULL, last_used_at TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS shares (id TEXT PRIMARY KEY, job_id TEXT NOT NULL, role TEXT NOT NULL, label TEXT NOT NULL DEFAULT '', token_hash TEXT NOT NULL UNIQUE, app_only INTEGER NOT NULL DEFAULT 0, created_by TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL DEFAULT '', revoked_at TEXT NOT NULL DEFAULT '');`
 	jobColumns = "id,backend,backend_ref,owner,spec_json,status,status_reason,task_deleted,created_at,updated_at,last_seq,upstream_seq,result_json"
 )
 
@@ -72,7 +73,15 @@ func OpenRegistry(stateDir string) (*Registry, error) {
 	store, err := eventlog.Open(stateDir, registrySchema)
 	if err == nil {
 		store.DB.SetMaxOpenConns(1)
-		_, _ = store.DB.Exec("ALTER TABLE jobs ADD COLUMN task_deleted INTEGER NOT NULL DEFAULT 0")
+		for _, stmt := range []string{
+			"ALTER TABLE jobs ADD COLUMN task_deleted INTEGER NOT NULL DEFAULT 0",
+			"ALTER TABLE sessions ADD COLUMN role TEXT NOT NULL DEFAULT ''",
+			"ALTER TABLE sessions ADD COLUMN scoped_job_id TEXT NOT NULL DEFAULT ''",
+			"ALTER TABLE sessions ADD COLUMN share_id TEXT NOT NULL DEFAULT ''",
+			"ALTER TABLE sessions ADD COLUMN app_only INTEGER NOT NULL DEFAULT 0",
+		} {
+			_, _ = store.DB.Exec(stmt)
+		}
 	}
 	return &Registry{store: store, now: time.Now}, err
 }
@@ -174,8 +183,10 @@ func (r *Registry) PurgeJob(ctx context.Context, id string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	_, err1 := r.store.DB.ExecContext(ctx, "DELETE FROM events WHERE run_id=?", id)
-	res, err2 := r.store.DB.ExecContext(ctx, "DELETE FROM jobs WHERE id=?", id)
-	if err := errors.Join(err1, err2); err != nil {
+	_, err2 := r.store.DB.ExecContext(ctx, "DELETE FROM sessions WHERE scoped_job_id=?", id)
+	_, err3 := r.store.DB.ExecContext(ctx, "DELETE FROM shares WHERE job_id=?", id)
+	res, err4 := r.store.DB.ExecContext(ctx, "DELETE FROM jobs WHERE id=?", id)
+	if err := errors.Join(err1, err2, err3, err4); err != nil {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
@@ -273,7 +284,20 @@ func (r *Registry) Permissions(ctx context.Context, id, state string) ([]jobs.Pe
 type Session struct {
 	ID, Login, CSRFToken             string
 	GitHubID                         int64
+	Role, ScopedJobID, ShareID       string
+	AppOnly                          bool
 	CreatedAt, LastSeenAt, ExpiresAt time.Time
+}
+
+// IsGuest reports whether the session is bound to a scoped share link.
+func (s Session) IsGuest() bool { return s.ScopedJobID != "" }
+
+// EffectiveRole returns the session's role ("owner", "viewer", "participant", or "editor").
+func (s Session) EffectiveRole() string {
+	if s.ScopedJobID != "" {
+		return s.Role
+	}
+	return ShareRoleOwner
 }
 
 func randHex(n int) string {
@@ -286,23 +310,25 @@ func (r *Registry) CreateSession(ctx context.Context, login string, githubID int
 	defer r.mu.Unlock()
 	now := r.now().UTC()
 	s := Session{ID: randHex(32), Login: login, GitHubID: githubID, CSRFToken: randHex(32), CreatedAt: now, LastSeenAt: now, ExpiresAt: now.Add(cmp.Or(absTTL, DefaultSessionAbsoluteTTL))}
-	_, err := r.store.DB.ExecContext(ctx, "INSERT INTO sessions(id,login,github_id,csrf_token,created_at,last_seen_at,expires_at) VALUES(?,?,?,?,?,?,?)",
-		s.ID, s.Login, s.GitHubID, s.CSRFToken, r.fmtTime(s.CreatedAt), r.fmtTime(s.LastSeenAt), r.fmtTime(s.ExpiresAt))
+	_, err := r.store.DB.ExecContext(ctx, "INSERT INTO sessions(id,login,github_id,csrf_token,role,scoped_job_id,share_id,app_only,created_at,last_seen_at,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+		s.ID, s.Login, s.GitHubID, s.CSRFToken, "", "", "", 0, r.fmtTime(s.CreatedAt), r.fmtTime(s.LastSeenAt), r.fmtTime(s.ExpiresAt))
 	return s, err
 }
 func (r *Registry) AuthenticateSession(ctx context.Context, id string, idleTTL time.Duration) (Session, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var s Session
+	var appOnly int
 	var created, lastSeen, expires string
-	if err := r.store.DB.QueryRowContext(ctx, "SELECT id,login,github_id,csrf_token,created_at,last_seen_at,expires_at FROM sessions WHERE id=?", id).Scan(&s.ID, &s.Login, &s.GitHubID, &s.CSRFToken, &created, &lastSeen, &expires); err != nil {
+	if err := r.store.DB.QueryRowContext(ctx, "SELECT id,login,github_id,csrf_token,role,scoped_job_id,share_id,app_only,created_at,last_seen_at,expires_at FROM sessions WHERE id=?", id).Scan(&s.ID, &s.Login, &s.GitHubID, &s.CSRFToken, &s.Role, &s.ScopedJobID, &s.ShareID, &appOnly, &created, &lastSeen, &expires); err != nil {
 		return Session{}, err
 	}
+	s.AppOnly = appOnly != 0
 	s.CreatedAt, _ = time.Parse(time.RFC3339Nano, created)
 	s.LastSeenAt, _ = time.Parse(time.RFC3339Nano, lastSeen)
 	s.ExpiresAt, _ = time.Parse(time.RFC3339Nano, expires)
 	now := r.now().UTC()
-	if !now.Before(s.ExpiresAt) || !now.Before(s.LastSeenAt.Add(cmp.Or(idleTTL, DefaultSessionIdleTTL))) {
+	if !now.Before(s.ExpiresAt) || !now.Before(s.LastSeenAt.Add(cmp.Or(idleTTL, DefaultSessionIdleTTL))) || (s.ShareID != "" && !r.shareActiveLocked(ctx, s.ShareID, now)) {
 		_, _ = r.store.DB.ExecContext(ctx, "DELETE FROM sessions WHERE id=?", id)
 		return Session{}, sql.ErrNoRows
 	}

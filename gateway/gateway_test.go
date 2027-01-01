@@ -847,9 +847,9 @@ func TestUnauthenticatedRouteAllowlist(t *testing.T) {
 	_, gw, ts, cli := newOAuthGatewayFixture(t, "alice", []string{"alice"})
 	allowlist := map[string]bool{
 		"GET /": true, "GET /index.html": true, "GET /static/app.js": true, "GET /static/api.js": true, "GET /static/app.css": true,
-		"GET /healthz": true, "GET /auth/github/login": true, "GET /auth/github/callback": true,
+		"GET /healthz": true, "GET /auth/github/login": true, "GET /auth/github/callback": true, "GET /s/{token}": true,
 	}
-	rpl := strings.NewReplacer("{id}", "job-000000000001", "{permID}", "perm-1")
+	rpl := strings.NewReplacer("{id}", "job-000000000001", "{permID}", "perm-1", "{shareID}", "shr-1", "{token}", "share_invalid00000000")
 	for _, rt := range gw.Routes() {
 		key := rt.Method + " " + rt.Path
 		st := doCookieStatus(t, cli, rt.Method, ts.URL+rpl.Replace(rt.Path), nil, "", "")
