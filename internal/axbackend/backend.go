@@ -143,6 +143,7 @@ func buildVersion() string {
 type Options struct {
 	Connect                              ConnectOptions
 	Image, CPU, Memory, Secret, CacheDir string
+	Workspace                            string
 	EgressHosts                          []string
 	Credentials                          jobs.Credentials
 	CredentialSecrets                    map[string]CredentialSecretRef
@@ -455,6 +456,9 @@ func (b *Backend) Create(ctx context.Context, id string, spec jobs.Spec) (jobs.J
 		Commands: cmd,
 		Goal:     &v1alpha1.Goal{Text: spec.Objective},
 		Config:   cfgStruct,
+	}
+	if ws := cmp.Or(strings.TrimSpace(b.opts.Workspace), envOr("GLUE_AX_WORKSPACE")); ws != "" {
+		taskSpec.Workspace = &v1alpha1.WorkspaceRef{Name: ws, Path: "/workspace"}
 	}
 	if _, err := b.conn.AX.CreateTask(ctx, &v1alpha1.CreateTaskRequest{Task: &v1alpha1.Task{Metadata: &v1alpha1.ObjectMeta{Name: TaskName(id), Atespace: b.conn.Atespace}, Spec: taskSpec}}); err != nil && status.Code(err) != codes.AlreadyExists && !(status.Code(err) == codes.FailedPrecondition && strings.Contains(err.Error(), "already exists")) {
 		if c := status.Code(err); errors.Is(err, context.DeadlineExceeded) || c == codes.DeadlineExceeded || c == codes.Unavailable || c == codes.Unknown {
