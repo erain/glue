@@ -735,3 +735,197 @@ func TestE2EFragmentMagicLinkLoginAndScrub(t *testing.T) {
 	mustNoErr(t, chromedp.Do(bctx, chromedp.Navigate(ts.URL+"/?cold=2#/jobs/"+job.ID+"&token="+tok)))
 	waitJS(t, bctx, "deep magic link lands on job detail & scrubs token", `Boolean(document.querySelector('[data-testid="job-detail-view"]') && window.location.hash === "#/jobs/`+job.ID+`" && !window.location.href.includes("`+tok+`"))`)
 }
+
+func TestBrowserE2EShareFlow(t *testing.T) {
+	type mockShare struct {
+		ID        string     `json:"id"`
+		JobID     string     `json:"job_id"`
+		Role      string     `json:"role"`
+		Label     string     `json:"label,omitempty"`
+		AppOnly   bool       `json:"app_only"`
+		Token     string     `json:"token,omitempty"`
+		URL       string     `json:"url,omitempty"`
+		RevokedAt *time.Time `json:"revoked_at,omitempty"`
+	}
+	var mu sync.Mutex
+	shares := map[string]*mockShare{}
+	byToken := map[string]*mockShare{}
+	guestSessions := map[string]*mockShare{}
+	nextID := 0
+
+	p := &scriptedE2EProvider{midJobReached: make(chan struct{}), releaseFinish: make(chan struct{}), turns: [][]glue.ProviderEvent{
+		textEvents("Initial workspace ready."),
+		textEvents("Applied participant suggestion!"),
+	}}
+	close(p.releaseFinish)
+
+	var srvURL string
+	ctx, ownerCtx, mgr, ts := startE2EBrowser(t, p, func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// Handle guest entry /s/<token>
+			if strings.HasPrefix(r.URL.Path, "/s/") {
+				tok := strings.TrimPrefix(r.URL.Path, "/s/")
+				mu.Lock()
+				sh := byToken[tok]
+				revoked := sh == nil || sh.RevokedAt != nil
+				var sessID string
+				if !revoked {
+					sessID = fmt.Sprintf("guest-sess-%d", time.Now().UnixNano())
+					guestSessions[sessID] = sh
+				}
+				mu.Unlock()
+				if revoked {
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				http.SetCookie(w, &http.Cookie{Name: "glue_guest_share", Value: sessID, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode})
+				http.Redirect(w, r, "/#/jobs/"+sh.JobID, http.StatusFound)
+				return
+			}
+
+			// Guest session authentication & RBAC enforcement
+			if ck, err := r.Cookie("glue_guest_share"); err == nil && strings.HasPrefix(r.URL.Path, "/v1/") {
+				mu.Lock()
+				sh := guestSessions[ck.Value]
+				revoked := sh == nil || sh.RevokedAt != nil
+				mu.Unlock()
+				if revoked {
+					w.WriteHeader(http.StatusUnauthorized)
+					_, _ = w.Write([]byte(`{"error":{"code":"unauthorized","message":"share revoked"}}`))
+					return
+				}
+				if r.URL.Path == "/v1/session" || r.URL.Path == "/v1/me" {
+					w.Header().Set("Content-Type", "application/json")
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"ok": true, "authenticated": true, "auth_mode": "dev-token",
+						"login": "share:" + sh.ID, "csrf_token": "guest-csrf-1",
+						"role": sh.Role, "scoped_job_id": sh.JobID, "app_only": sh.AppOnly,
+					})
+					return
+				}
+				// Enforce participant boundaries: forbid goal/delete/shares/other jobs.
+				if strings.Contains(r.URL.Path, "/shares") || r.Method == http.MethodDelete || strings.HasSuffix(r.URL.Path, "/goal") || !strings.HasPrefix(r.URL.Path, "/v1/jobs/"+sh.JobID) {
+					w.WriteHeader(http.StatusForbidden)
+					_, _ = w.Write([]byte(`{"error":{"code":"forbidden","message":"insufficient share role"}}`))
+					return
+				}
+				if r.Method != http.MethodGet && r.Header.Get("X-Glue-CSRF") != "guest-csrf-1" {
+					w.WriteHeader(http.StatusForbidden)
+					return
+				}
+				// Forward authorized guest requests to daemon using owner bearer token.
+				r2 := r.Clone(r.Context())
+				r2.Header = r.Header.Clone()
+				r2.Header.Del("Cookie")
+				r2.Header.Set("Authorization", "Bearer e2e-daemon-token")
+				next.ServeHTTP(w, r2)
+				return
+			}
+
+			// Owner share management routes
+			parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+			if len(parts) >= 4 && parts[0] == "v1" && parts[1] == "jobs" && parts[3] == "shares" {
+				jobID := parts[2]
+				switch {
+				case r.Method == http.MethodGet && len(parts) == 4:
+					mu.Lock()
+					list := make([]mockShare, 0, len(shares))
+					for _, s := range shares {
+						if s.JobID == jobID {
+							cp := *s
+							cp.Token, cp.URL = "", ""
+							list = append(list, cp)
+						}
+					}
+					mu.Unlock()
+					w.Header().Set("Content-Type", "application/json")
+					_ = json.NewEncoder(w).Encode(map[string]any{"shares": list})
+					return
+				case r.Method == http.MethodPost && len(parts) == 4:
+					var req struct {
+						Role    string `json:"role"`
+						Label   string `json:"label"`
+						AppOnly bool   `json:"app_only"`
+					}
+					_ = json.NewDecoder(r.Body).Decode(&req)
+					mu.Lock()
+					nextID++
+					sh := &mockShare{
+						ID: fmt.Sprintf("shr-%03d", nextID), JobID: jobID, Role: req.Role, Label: req.Label, AppOnly: req.AppOnly,
+						Token: fmt.Sprintf("share_e2etok%06d", nextID),
+					}
+					sh.URL = srvURL + "/s/" + sh.Token
+					shares[sh.ID] = sh
+					byToken[sh.Token] = sh
+					mu.Unlock()
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusCreated)
+					_ = json.NewEncoder(w).Encode(sh)
+					return
+				case r.Method == http.MethodDelete && len(parts) == 5:
+					now := time.Now().UTC()
+					mu.Lock()
+					if sh := shares[parts[4]]; sh != nil {
+						sh.RevokedAt = &now
+					}
+					mu.Unlock()
+					w.Header().Set("Content-Type", "application/json")
+					_ = json.NewEncoder(w).Encode(map[string]any{"id": parts[4], "revoked": true})
+					return
+				}
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
+	srvURL = ts.URL
+
+	job, err := mgr.Create(ctx, jobs.Spec{Mode: "interactive", Objective: "Collaborative UI space", Repo: jobs.RepoSpec{Path: initE2ERepo(t, false)}, Policy: "yolo"})
+	mustNoErr(t, err)
+	mustNoErr(t, mgr.Start(ctx, job.ID))
+
+	// 1. Owner opens job, clicks Share, creates a participant link.
+	mustNoErr(t, chromedp.Do(ownerCtx, chromedp.Navigate(ts.URL+"/#/jobs/"+job.ID)))
+	waitJS(t, ownerCtx, "owner sees share button", `Boolean(document.querySelector('[data-testid="share-btn"]') && document.querySelector('[data-testid="workspace-status"]')?.textContent === "Ready for your message")`)
+	mustNoErr(t, chromedp.Do(ownerCtx, chromedp.Click(`[data-testid="share-btn"]`)))
+	waitJS(t, ownerCtx, "share drawer open", `!document.querySelector('[data-testid="share-drawer"]')?.hidden`)
+	mustNoErr(t, chromedp.Do(ownerCtx, chromedp.SetValue(`[data-testid="share-label"]`, "Alex collab"), chromedp.Click(`[data-testid="share-create-submit"]`)))
+	waitJS(t, ownerCtx, "share link created & listed", `!document.querySelector('[data-testid="share-created-banner"]')?.hidden && document.querySelector('[data-testid="share-created-url"]')?.textContent?.includes("/s/share_") && document.querySelectorAll('[data-testid="share-row"]').length === 1`)
+
+	shareURL, err := chromedp.Run(ownerCtx, chromedp.Text(`[data-testid="share-created-url"]`))
+	mustNoErr(t, err)
+	shareURL = strings.TrimSpace(shareURL)
+
+	// 2. Incognito guest visits /s/<token> with zero login, verifies role chrome, and sends a message.
+	chromeBin, err := findChromeBinary()
+	mustNoErr(t, err)
+	guestAlloc, cancelGuestAlloc := chromedp.NewExecAllocator(ctx, append(chromedp.DefaultExecAllocatorOptions[:], chromedp.ExecPath(chromeBin), chromedp.NoSandbox, chromedp.DisableGPU, chromedp.WindowSize(1280, 900))...)
+	guestCtx, cancelGuest := chromedp.NewContext(guestAlloc)
+	t.Cleanup(func() { cancelGuest(); cancelGuestAlloc() })
+
+	mustNoErr(t, chromedp.Do(guestCtx, chromedp.Navigate(shareURL)))
+	waitJS(t, guestCtx, "guest lands on shared workspace with participant chrome", `(() => {
+		const badge = document.querySelector('[data-testid="guest-role-badge"]');
+		const banner = document.getElementById("session-status");
+		const back = document.querySelector('[data-testid="back-to-jobs"]');
+		const shareBtn = document.querySelector('[data-testid="share-btn"]');
+		const cancelBtn = document.querySelector('[data-testid="cancel-job-btn"]');
+		const promoteBtn = document.querySelector('[data-testid="promote-goal-btn"]');
+		const input = document.querySelector('[data-testid="steer-input"]');
+		return Boolean(
+			badge?.textContent === "Viewing as Participant (shared)" &&
+			banner?.textContent === "Viewing as Participant (shared)" &&
+			!back && !shareBtn &&
+			cancelBtn?.hidden && promoteBtn?.hidden &&
+			input && !document.querySelector('[data-testid="steer-card"]')?.hidden
+		);
+	})()`)
+
+	mustNoErr(t, chromedp.Do(guestCtx, chromedp.SendKeys(`[data-testid="steer-input"]`, "Please tweak the theme\n")))
+	waitJS(t, guestCtx, "guest participant message succeeded", `[...document.querySelectorAll('[data-testid="assistant-text"]')].some((e) => e.textContent.includes("Applied participant suggestion!"))`)
+
+	// 3. Owner revokes share -> guest is immediately locked out (401 -> login-view).
+	mustNoErr(t, chromedp.Do(ownerCtx, chromedp.Click(`[data-testid="share-revoke-btn"]`)))
+	waitJS(t, ownerCtx, "share marked revoked", `document.querySelector('[data-testid="share-row-state"]')?.textContent === "revoked"`)
+	mustNoErr(t, chromedp.Do(guestCtx, chromedp.Reload()))
+	waitJS(t, guestCtx, "revoked guest locked out to login view", `Boolean(document.querySelector('[data-testid="login-view"]'))`)
+}
