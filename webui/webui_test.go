@@ -43,6 +43,9 @@ func TestStaticContentTypes(t *testing.T) {
 	}{
 		{"/static/app.js", "application/javascript", http.StatusOK},
 		{"/static/api.js", "application/javascript", http.StatusOK},
+		{"/static/render.js", "application/javascript", http.StatusOK},
+		{"/static/share.js", "application/javascript", http.StatusOK},
+		{"/static/liveapp.js", "application/javascript", http.StatusOK},
 		{"/static/app.css", "text/css", http.StatusOK},
 		{"/static/missing.js", "text/plain", http.StatusNotFound},
 		{"/static/../webui.go", "text/plain", http.StatusNotFound},
@@ -111,15 +114,15 @@ func assertNoInlineScript(t *testing.T, htmlDoc string) {
 }
 
 func TestUIAssetsViewsAndSafety(t *testing.T) {
-	appBytes, err := staticFS.ReadFile("static/app.js")
-	if err != nil {
-		t.Fatal(err)
+	var parts []string
+	for _, name := range []string{"static/app.js", "static/api.js", "static/render.js", "static/share.js", "static/liveapp.js"} {
+		b, err := staticFS.ReadFile(name)
+		if err != nil {
+			t.Fatalf("read %s: %v", name, err)
+		}
+		parts = append(parts, string(b))
 	}
-	apiBytes, err := staticFS.ReadFile("static/api.js")
-	if err != nil {
-		t.Fatal(err)
-	}
-	js := string(appBytes) + "\n" + string(apiBytes)
+	js := strings.Join(parts, "\n")
 	for _, forbidden := range []string{"innerHTML", "outerHTML", "insertAdjacentHTML", "document.write"} {
 		if strings.Contains(js, forbidden) {
 			t.Fatalf("JS assets must not use %s for untrusted content", forbidden)

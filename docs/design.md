@@ -24,14 +24,16 @@ of truth for implementation order and status after the initial bootstrap.
 ## Non-Goals
 
 The current product direction is recorded in
-[ADR-0018](adr/0018-framework-coding-and-ax-direction.md): the reusable framework
-and coding agent remain active; Peggy is retired. Remote execution via AX is
-planned, not shipped. [project-plan.md](project-plan.md) defines the planning
-work required before implementation.
+[ADR-0018](adr/0018-framework-coding-and-ax-direction.md)–[ADR-0022](adr/0022-shared-spaces-zero-secret-gateway-and-live-apps.md):
+the reusable framework and AX-first remote coding agent (including zero-secret AX
+`Gateway` credentials, Shared Spaces, Live Sandbox Apps, and optional
+`glue-gateway`) are shipped; Peggy is retired. See [project-plan.md](project-plan.md)
+and [remote-mode-phase5-shared-spaces.md](remote-mode-phase5-shared-spaces.md)
+for remote execution boundaries.
 
-- **No in-core sandbox orchestrator.** Glue currently ships a local `Executor`.
-  Future whole-job remote execution delegates orchestration to AX; a shell
-  executor alone does not move filesystem/git tools into a remote workspace.
+- **No in-core sandbox orchestrator.** Core `glue` ships a local `Executor`;
+  whole-job remote execution delegates sandbox orchestration to AX via
+  `internal/axbackend` ([ADR-0020](adr/0020-ax-first-direct-execution.md)).
 - **No dynamic Go plugin loading.**
 - **No generic deployment platform.** `cmd/glue serve` (introduced under M3 of
   historical tracker [#110](https://github.com/erain/glue/issues/110)) is a local

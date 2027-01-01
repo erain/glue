@@ -22,10 +22,11 @@ glue serve --coding --jobs --job-from-ax --listen :8080 --state-dir /workspace/.
 - **Unprivileged runner execution & egress:** AX `main` (`v0.5`-track) mounts `ax-runner-volume` at `/opt/ax/ax-runner` and executes task commands as unprivileged `UID 1000:1000` (`HOME=/workspace`, `/go` writable in `deploy/ax/task-image/Dockerfile`), with outbound traffic governed by an immutable `v1alpha1.Gateway` (`glue-<jobID>-gw`) bound at `CreateTask` time.
 - **Runtime credentials & zero-secret AX Gateway injection:** AX `Task` specs contain zero credential environment variables. When `Options.CredentialSecrets` (or `GLUE_AX_CREDENTIAL_SECRETS`) is configured against Kubernetes Secrets labeled `ax.io/credential: "true"` in `ax-system`, `internal/axbackend` attaches `https.effects.replace_headers` (`ate-secret://k8s.io/default/...`) rules to the task's AX `Gateway` and sends only `"ax-gateway-placeholder"` over `POST /v1/credentials`, so real provider/GitHub keys never enter the sandbox. When gateway Secrets are not configured, `internal/axbackend` falls back to pushing credentials in memory (`POST /v1/credentials`) and `glue serve` holds them in memory only while redacting known credential values and common token shapes (`ghp_…`, `github_pat_…`, `gho_…`, `AIza…`, `sk-…`) before persisting anything under `/workspace/.glue`.
 
-## End-to-End Verification on `kind-glue-ax`
+## End-to-End Verification (`y8s` or `kind-glue-ax`)
 
 ```sh
-source scripts/ax-dev/env.sh
+KUBE_CONTEXT=y8s source <(KUBE_CONTEXT=y8s scripts/ax-dev/env.sh)
+scripts/ax-dev/smoke.sh
 scripts/ax-dev/e2e/submit.sh
-scripts/ax-dev/e2e/suspend-resume.sh
+scripts/demo/shared-spaces.sh
 ```

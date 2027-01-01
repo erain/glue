@@ -27,16 +27,18 @@ backend. Local execution can still call a hosted model API.
 
 | Mode | Intended experience | Status |
 |------|---------------------|--------|
-| Remote (`AX-first`) | Dispatch interactive or autonomous coding jobs to AX (`glue --remote`), inspect/steer/answer from terminal or phone (`glue job`, `ntfy`), use an optional Cloudflare Access browser workspace (`glue remote setup`), and `teleport` or open verified Draft PRs. | Shipped ([#402](https://github.com/erain/glue/issues/402), [#526](https://github.com/erain/glue/issues/526), [#623](https://github.com/erain/glue/issues/623), [ADR-0019](adr/0019-remote-jobs-architecture.md)–[ADR-0021](adr/0021-opt-in-cluster-gateway-cloudflare-access.md)). |
+| Remote (`AX-first`) | Dispatch interactive or autonomous coding jobs to AX (`glue --remote`), keep provider/GitHub secrets out of sandboxes via AX `Gateway` `replaceHeaders`, collaborate in zero-account Shared Spaces (`glue job share`) with serverless Live Sandbox Apps (`/apps/{id}/` + `/kv`), steer from terminal or phone (`glue job`, `ntfy`), use an optional Cloudflare Access browser workspace (`glue remote setup`), and `teleport` or open verified Draft PRs. | Shipped ([#402](https://github.com/erain/glue/issues/402), [#526](https://github.com/erain/glue/issues/526), [#623](https://github.com/erain/glue/issues/623), [#675](https://github.com/erain/glue/issues/675), [ADR-0019](adr/0019-remote-jobs-architecture.md)–[ADR-0022](adr/0022-shared-spaces-zero-secret-gateway-and-live-apps.md)). |
 | Local | Code interactively or run a goal in a workspace on this machine without AX or a cluster. | Shipped (`run`, TUI, `goal`, and `serve --coding`). |
 
 Glue owns agent behavior and the coding-job contract; [AX](https://github.com/google/ax)
 is Glue's sole external platform dependency ([ADR-0020](adr/0020-ax-first-direct-execution.md)).
 `glue --remote` and `glue job` talk directly to AX via `internal/axbackend` with
 zero `glue-system` Kubernetes manifests, default to the autonomous `auto` policy
-(with opt-in `workspace-auto`, `ask-all`, and `--policy-file`), verify against a
-standing `kind-glue-ax` cluster (Agent Substrate `v1.0.0` GA + AX `56bd0fc55574`),
-and keep `glue-gateway` as an optional out-of-cluster host/VM browser portal.
+(with opt-in `workspace-auto`, `ask-all`, and `--policy-file`), verify against
+Kubernetes `v1.38` (`y8s`) or local `kind-glue-ax` (Agent Substrate `v1.1.0` +
+AX `main` `d85f9e581f20`), and keep `glue-gateway` as an opt-in in-cluster or
+host/VM portal ([ADR-0021](adr/0021-opt-in-cluster-gateway-cloudflare-access.md),
+[ADR-0022](adr/0022-shared-spaces-zero-secret-gateway-and-live-apps.md)).
 
 ## Historical planning baseline (2026-11-07)
 

@@ -4,7 +4,7 @@
 
 **Glue is an AX-first, remote-first coding agent and composable Go agent framework.**
 
-- **Coding agent (`cmd/glue`):** Code interactively in a terminal TUI, or dispatch uncommitted work directly into isolated [AX](https://github.com/google/ax) gVisor sandboxes in ~3 seconds — steer from phone lock-screen buttons at `0 CPU`, open a Zero-Trust Cloudflare Access browser workspace, and teleport tested code + context back into your checkout. → <https://glue-coding.vercel.app>
+- **Coding agent (`cmd/glue`):** Code interactively in a terminal TUI, or dispatch uncommitted work directly into isolated [AX](https://github.com/google/ax) gVisor sandboxes (`google/ax` `main` / Agent Substrate `v1.1.0`) in ~3 seconds — keep API keys out of the sandbox via zero-secret AX `Gateway` injection, invite collaborators via zero-account **Shared Spaces** (`glue job share`), preview agent-built **Live Sandbox Apps** (`/apps/{id}/` + durable `/kv`) with scale-to-zero suspend and ~1.4s wakeup, steer from phone lock-screen buttons, and teleport tested code + context back into your checkout. → <https://glue-coding.vercel.app>
 - **Go agent framework (`github.com/erain/glue`):** A small, code-first `Agent` / `Session` / `Tool` SDK across five model providers with context compaction, MCP client support, and pure-Go SQLite FTS5 search. → <https://glue-framework-site.vercel.app>
 
 ## Install
@@ -40,10 +40,10 @@ glue job attach latest                # live resumable transcript; Ctrl-C detach
 glue job teleport latest              # pulls patch + session briefing into your local coding TUI
 ```
 
-- **Zero mandatory gateway ([ADR-0020](docs/adr/0020-ax-first-direct-execution.md)):** `glue --remote` connects directly to AX over ephemeral mTLS and pushes model/GitHub tokens into memory (`POST /v1/credentials`). `--snapshot` packages uncommitted edits safely instead of silently cloning stale code.
-- **Two-way lock-screen control:** When a job calls `ask_user` or requests permission, AX suspends the sandbox to `0 CPU` and pushes native HTTP `POST` action buttons to `ntfy` on your phone.
-- **Zero-Trust browser workspace ([ADR-0021](docs/adr/0021-opt-in-cluster-gateway-cloudflare-access.md)):** Run `glue remote setup` once to deploy a 1-pod `glue-gateway` + `cloudflared` behind **Cloudflare Access** (`0` idle AX workers, no OAuth app, no second login) — chat in `#/new`, escalate via **Run Autonomously**, review the unified diff, and click **Open Draft PR** (or run `glue job ui --open --tunnel` locally).
-- **Parallel attempts, issues & PR rounds:** `--attempts N` + `glue job compare`/`pick`, `--issue <n>`, `glue job pr`, `glue job continue --from-pr`, `glue job say --interrupt`, and repo-wide `.glue/remote.yaml` ([docs/jobs.md](docs/jobs.md)).
+- **Zero-secret sandboxes & optional gateway ([ADR-0020](docs/adr/0020-ax-first-direct-execution.md), [ADR-0021](docs/adr/0021-opt-in-cluster-gateway-cloudflare-access.md), [ADR-0022](docs/adr/0022-shared-spaces-zero-secret-gateway-and-live-apps.md)):** Direct CLI runs (`glue --remote`) connect over ephemeral mTLS with RAM-only credentials (`--credential-mode=memory`), while `glue remote setup` deploys a 1-pod `glue-gateway` + `cloudflared` behind **Cloudflare Access** (`0` idle AX workers) and stores provider/GitHub keys in a labeled `ax.io/credential: "true"` Kubernetes Secret injected on egress by AX `Gateway` `replaceHeaders` — real keys never enter the sandbox.
+- **Shared Agent Spaces & Live Sandbox Apps:** Share any remote workspace with `glue job share <id> --role participant --qr` (or the WebUI **Share** drawer) for zero-account collaboration with instant revocation (`viewer` / `participant` / `editor` / `--app-only`). Any agent-authored app under `.glue/app/` (with persistent `./kv` JSON storage) renders live in a split-screen **Chat ↔ Live App** canvas or full-bleed App-Only guest view, suspending automatically to `0` workers when idle and waking on demand.
+- **Portable open-file Skills, `MEMORY.md`, and AX MCP:** Commit Markdown skills under `.glue/skills/*.md` or `.ax/skills/<name>/SKILL.md` and shared memory in `MEMORY.md`; pass `--workspace <name>` to attach an AX `Workspace` and auto-load `$AX_MCP_CONFIG_FILE` MCP servers.
+- **Two-way lock-screen control & parallel attempts:** `ask_user` / permission prompts suspend the sandbox to `0 CPU` and push native HTTP action buttons to `ntfy`; use `--attempts N` + `glue job compare`/`pick`, `--issue <n>`, `glue job pr`, `glue job continue --from-pr`, `glue job say --interrupt`, and `.glue/remote.yaml` ([docs/jobs.md](docs/jobs.md)).
 
 ### Local TUI, autonomous goals & headless runs
 
