@@ -114,12 +114,13 @@ func NewServer(cfg Config) (*Server, error) {
 				KubeContext: b.KubeContext,
 				Atespace:    b.Atespace,
 			},
-			Image:       b.Image,
-			CPU:         b.Resources.CPU,
-			Memory:      b.Resources.Memory,
-			EgressHosts: b.EgressHosts,
-			CacheDir:    filepath.Join(cfg.StateDir, "ax-jobs", name),
-			Credentials: creds,
+			Image:             b.Image,
+			CPU:               b.Resources.CPU,
+			Memory:            b.Resources.Memory,
+			EgressHosts:       b.EgressHosts,
+			CredentialSecrets: b.CredentialSecrets,
+			CacheDir:          filepath.Join(cfg.StateDir, "ax-jobs", name),
+			Credentials:       creds,
 			GetJob: func(ctx context.Context, id string) (jobs.Spec, jobs.Status, error) {
 				r, e := reg.GetJob(ctx, id)
 				return r.Spec, r.Status, e

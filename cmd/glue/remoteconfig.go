@@ -15,6 +15,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -331,7 +332,7 @@ func jobInit(ctx context.Context, t jobTargetOpts, repo, base, provider, model s
 	return errors.Join(err, werr)
 }
 
-const remoteGatewayNS, remoteUsage, remoteManifestsT = "glue-gateway", "Usage:\n  glue remote <setup|status|down> [flags]", "apiVersion: v1\nkind: Namespace\nmetadata: {name: glue-gateway, labels: {app.kubernetes.io/name: glue-gateway}}\n---\napiVersion: v1\nkind: ServiceAccount\nmetadata: {name: glue-gateway, namespace: glue-gateway}\n---\napiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRole\nmetadata: {name: glue-gateway}\nrules: [{apiGroups: [certificates.k8s.io], resources: [clustertrustbundles], verbs: [get, list]}]\n---\napiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRoleBinding\nmetadata: {name: glue-gateway}\nroleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: glue-gateway}\nsubjects: [{kind: ServiceAccount, name: glue-gateway, namespace: glue-gateway}]\n---\napiVersion: rbac.authorization.k8s.io/v1\nkind: Role\nmetadata: {name: glue-gateway-ax, namespace: %q}\nrules: [{apiGroups: [certificates.k8s.io], resources: [podcertificaterequests], verbs: [create, get, delete]}, {apiGroups: [\"\"], resources: [secrets], resourceNames: [glue-ax-task-hmac], verbs: [get]}, {apiGroups: [\"\"], resources: [secrets], verbs: [create]}]\n---\napiVersion: rbac.authorization.k8s.io/v1\nkind: RoleBinding\nmetadata: {name: glue-gateway-ax, namespace: %q}\nroleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: glue-gateway-ax}\nsubjects: [{kind: ServiceAccount, name: glue-gateway, namespace: glue-gateway}]\n---\napiVersion: v1\nkind: PersistentVolumeClaim\nmetadata: {name: glue-gateway-state, namespace: glue-gateway}\nspec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 1Gi}}}\n---\napiVersion: v1\nkind: ConfigMap\nmetadata: {name: glue-gateway, namespace: glue-gateway}\ndata: {gateway.yaml: %s}\n---\napiVersion: v1\nkind: Secret\nmetadata: {name: glue-gateway-secrets, namespace: glue-gateway}\ntype: Opaque\nstringData: %s\n---\napiVersion: apps/v1\nkind: Deployment\nmetadata: {name: glue-gateway, namespace: glue-gateway}\nspec: {replicas: 1, strategy: {type: Recreate}, selector: {matchLabels: {app: glue-gateway}}, template: {metadata: {labels: {app: glue-gateway}, annotations: {glue.erain.dev/config-hash: %q}}, spec: {serviceAccountName: glue-gateway, securityContext: {seccompProfile: {type: RuntimeDefault}}, containers: [{name: glue-gateway, image: %q, args: [--config, /etc/glue-gateway/gateway.yaml], ports: [{name: http, containerPort: 8800}], env: [{name: GLUE_CONFIG_DIR, value: /var/lib/glue-gateway/.config}, {name: AX_SYSTEM_NAMESPACE, value: %q}], envFrom: [{secretRef: {name: glue-gateway-secrets}}], readinessProbe: {httpGet: {path: /healthz, port: 8800}, initialDelaySeconds: 2, periodSeconds: 5}, livenessProbe: {httpGet: {path: /healthz, port: 8800}, initialDelaySeconds: 5, periodSeconds: 10}, securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}, volumeMounts: [{name: state, mountPath: /var/lib/glue-gateway}, {name: config, mountPath: /etc/glue-gateway, readOnly: true}]}%s], volumes: [{name: state, persistentVolumeClaim: {claimName: glue-gateway-state}}, {name: config, configMap: {name: glue-gateway}}]}}}\n---\napiVersion: v1\nkind: Service\nmetadata: {name: glue-gateway, namespace: glue-gateway}\nspec: {selector: {app: glue-gateway}, ports: [{name: http, port: 8800, targetPort: 8800}]}\n"
+const remoteGatewayNS, remoteAXCredSecret, remoteUsage, remoteManifestsT = "glue-gateway", "glue-ax-credentials", "Usage:\n  glue remote <setup|status|down> [flags]", "apiVersion: v1\nkind: Namespace\nmetadata: {name: glue-gateway, labels: {app.kubernetes.io/name: glue-gateway}}\n---\napiVersion: v1\nkind: ServiceAccount\nmetadata: {name: glue-gateway, namespace: glue-gateway}\n---\napiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRole\nmetadata: {name: glue-gateway}\nrules: [{apiGroups: [certificates.k8s.io], resources: [clustertrustbundles], verbs: [get, list]}]\n---\napiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRoleBinding\nmetadata: {name: glue-gateway}\nroleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: glue-gateway}\nsubjects: [{kind: ServiceAccount, name: glue-gateway, namespace: glue-gateway}]\n---\napiVersion: rbac.authorization.k8s.io/v1\nkind: Role\nmetadata: {name: glue-gateway-ax, namespace: %q}\nrules: [{apiGroups: [certificates.k8s.io], resources: [podcertificaterequests], verbs: [create, get, delete]}, {apiGroups: [\"\"], resources: [secrets], resourceNames: [glue-ax-task-hmac], verbs: [get]}, {apiGroups: [\"\"], resources: [secrets], verbs: [create]}]\n---\napiVersion: rbac.authorization.k8s.io/v1\nkind: RoleBinding\nmetadata: {name: glue-gateway-ax, namespace: %q}\nroleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: glue-gateway-ax}\nsubjects: [{kind: ServiceAccount, name: glue-gateway, namespace: glue-gateway}]\n---\napiVersion: v1\nkind: PersistentVolumeClaim\nmetadata: {name: glue-gateway-state, namespace: glue-gateway}\nspec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 1Gi}}}\n---\napiVersion: v1\nkind: ConfigMap\nmetadata: {name: glue-gateway, namespace: glue-gateway}\ndata: {gateway.yaml: %s}\n---\napiVersion: v1\nkind: Secret\nmetadata: {name: glue-gateway-secrets, namespace: glue-gateway}\ntype: Opaque\nstringData: %s\n%s---\napiVersion: apps/v1\nkind: Deployment\nmetadata: {name: glue-gateway, namespace: glue-gateway}\nspec: {replicas: 1, strategy: {type: Recreate}, selector: {matchLabels: {app: glue-gateway}}, template: {metadata: {labels: {app: glue-gateway}, annotations: {glue.erain.dev/config-hash: %q}}, spec: {serviceAccountName: glue-gateway, securityContext: {seccompProfile: {type: RuntimeDefault}}, containers: [{name: glue-gateway, image: %q, args: [--config, /etc/glue-gateway/gateway.yaml], ports: [{name: http, containerPort: 8800}], env: [{name: GLUE_CONFIG_DIR, value: /var/lib/glue-gateway/.config}, {name: AX_SYSTEM_NAMESPACE, value: %q}], envFrom: [{secretRef: {name: glue-gateway-secrets}}], readinessProbe: {httpGet: {path: /healthz, port: 8800}, initialDelaySeconds: 2, periodSeconds: 5}, livenessProbe: {httpGet: {path: /healthz, port: 8800}, initialDelaySeconds: 5, periodSeconds: 10}, securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}, volumeMounts: [{name: state, mountPath: /var/lib/glue-gateway}, {name: config, mountPath: /etc/glue-gateway, readOnly: true}]}%s], volumes: [{name: state, persistentVolumeClaim: {claimName: glue-gateway-state}}, {name: config, configMap: {name: glue-gateway}}]}}}\n---\napiVersion: v1\nkind: Service\nmetadata: {name: glue-gateway, namespace: glue-gateway}\nspec: {selector: {app: glue-gateway}, ports: [{name: http, port: 8800, targetPort: 8800}]}\n"
 
 var (
 	remoteForward = axbackend.EnsureTunnel
@@ -341,6 +342,14 @@ var (
 		return cmd.CombinedOutput()
 	}
 )
+
+type remoteGatewayBackendYAML struct {
+	Name              string                                   `yaml:"name"`
+	Type              string                                   `yaml:"type"`
+	Atespace          string                                   `yaml:"atespace"`
+	Image             string                                   `yaml:"image"`
+	CredentialSecrets map[string]axbackend.CredentialSecretRef `yaml:"credential_secrets,omitempty"`
+}
 
 type remoteGatewayYAML struct {
 	Listen              string
@@ -355,7 +364,7 @@ type remoteGatewayYAML struct {
 		CertsURL      string   `yaml:"certs_url,omitempty"`
 		InsecureDev   bool     `yaml:"insecure_dev,omitempty"`
 	}
-	Backends []struct{ Name, Type, Atespace, Image string }
+	Backends []remoteGatewayBackendYAML
 }
 
 func validateGatewayYAML(raw []byte, hasDevToken bool) (remoteGatewayYAML, error) {
@@ -374,6 +383,11 @@ func validateGatewayYAML(raw []byte, hasDevToken bool) (remoteGatewayYAML, error
 	}
 	authOK := (cfg.Auth.Mode == "dev-token" && hasDevToken && (!strings.HasPrefix(strings.ToLower(cfg.PublicURL), "https://") || cfg.Auth.InsecureDev)) || (cfg.Auth.Mode == "cloudflare-access" && cfg.Auth.TeamDomain != "" && strings.TrimSpace(cfg.Auth.AUD) != "")
 	bad := cfg.StateDir == "" || !authOK || slices.ContainsFunc(cfg.Auth.AllowedEmails, func(s string) bool { s = strings.TrimSpace(s); return s == "" || s == "@" }) || len(cfg.Backends) == 0 || cfg.Backends[0].Type != "ax" || strings.TrimSpace(cfg.Backends[0].Image) == ""
+	if !bad && len(cfg.Backends[0].CredentialSecrets) > 0 {
+		if err := axbackend.ValidateCredentialSecrets(cfg.Backends[0].CredentialSecrets); err != nil {
+			return cfg, err
+		}
+	}
 	return cfg, map[bool]error{true: fmt.Errorf("invalid gateway configuration (mode=%q)", cfg.Auth.Mode)}[bad]
 }
 
@@ -392,6 +406,7 @@ func remoteCommand(ctx context.Context, args []string, stdout, _ io.Writer, http
 	fs.Var(&allowEmails, "allow-email", "allowed email or @domain; repeatable")
 	fs.Var(&devTok, "dev-token", "enable dev-token auth")
 	insecureDev, saveCfg, buildLocal, dryRun, purgePVC := fs.Bool("insecure-dev", false, "allow --dev-token with https://"), fs.Bool("save-config", true, "save --public-url to config.yaml"), fs.Bool("build-local", false, "build local gateway image"), fs.Bool("dry-run", false, "print redacted manifests"), fs.Bool("purge-pvc", false, "down: delete PVC and namespace")
+	credMode := fs.String("credential-mode", "gateway", "AX credential delivery: gateway (ax.io/credential Secret) or memory")
 	tunnelTok, gwImg, taskImg, kubeCfg, kubeCtx, atespace := fs.String("tunnel-token", "", "Cloudflare Tunnel token"), fs.String("gateway-image", "", "glue-gateway image"), fs.String("image", "", "AX task image"), fs.String("kubeconfig", "", "kubeconfig path"), fs.String("context", "", "Kubernetes context"), fs.String("atespace", "", "AX atespace")
 	pos, err := parseInterspersed(fs, args)
 	if len(args) == 0 || slices.Contains([]string{"-h", "-help", "--help", "help"}, args[0]) || errors.Is(err, flag.ErrHelp) {
@@ -443,7 +458,7 @@ func remoteCommand(ctx context.Context, args []string, stdout, _ io.Writer, http
 	}
 	if pos[0] == "down" {
 		_ = axbackend.StopTunnels(kctx)
-		qs := [][]string{append([]string{"-n", remoteGatewayNS, "delete", "--ignore-not-found", "deployment/glue-gateway", "service/glue-gateway", "configmap/glue-gateway", "secret/glue-gateway-secrets", "serviceaccount/glue-gateway"}, map[bool][]string{true: {"pvc/glue-gateway-state"}}[*purgePVC]...), {"-n", axNS, "delete", "--ignore-not-found", "role/glue-gateway-ax", "rolebinding/glue-gateway-ax"}, {"delete", "--ignore-not-found", "clusterrole/glue-gateway", "clusterrolebinding/glue-gateway"}}
+		qs := [][]string{append([]string{"-n", remoteGatewayNS, "delete", "--ignore-not-found", "deployment/glue-gateway", "service/glue-gateway", "configmap/glue-gateway", "secret/glue-gateway-secrets", "serviceaccount/glue-gateway"}, map[bool][]string{true: {"pvc/glue-gateway-state"}}[*purgePVC]...), {"-n", axNS, "delete", "--ignore-not-found", "role/glue-gateway-ax", "rolebinding/glue-gateway-ax", "secret/" + remoteAXCredSecret}, {"delete", "--ignore-not-found", "clusterrole/glue-gateway", "clusterrolebinding/glue-gateway"}}
 		for _, q := range append(qs, map[bool][][]string{true: {{"delete", "--ignore-not-found", "namespace/" + remoteGatewayNS}}}[*purgePVC]...) {
 			_, e := kubectl(nil, q...)
 			err = errors.Join(err, e)
@@ -469,6 +484,10 @@ func remoteCommand(ctx context.Context, args []string, stdout, _ io.Writer, http
 		_, werr := fmt.Fprintf(map[bool]io.Writer{true: stdout, false: io.Discard}[err == nil], "namespace: %s  ready: %s%s  auth: %s  public_url: %s  healthz: ok  backends: %s\n", remoteGatewayNS, map[bool]string{true: "0"}[strings.HasPrefix(rep, "/")], rep, cfg.Auth.Mode, cmp.Or(cfg.PublicURL, "(cluster-only)"), bsum)
 		return errors.Join(err, werr)
 	}
+	cm := strings.ToLower(strings.TrimSpace(*credMode))
+	if cm != "gateway" && cm != "memory" {
+		return fmt.Errorf("invalid --credential-mode %q (want gateway or memory)", *credMode)
+	}
 	pub, team, aud := strings.TrimRight(strings.TrimSpace(*publicURL), "/"), cmp.Or(strings.TrimSpace(*cfTeam), strings.TrimSpace(os.Getenv("GLUE_CF_ACCESS_TEAM_DOMAIN"))), cmp.Or(strings.TrimSpace(*cfAUD), strings.TrimSpace(os.Getenv("GLUE_CF_ACCESS_AUD")))
 	allowEmails = append(allowEmails, strings.FieldsFunc(map[bool]string{true: os.Getenv("GLUE_ALLOWED_EMAILS")}[len(allowEmails) == 0], func(r rune) bool { return r == ',' })...)
 	if (pub != "" && jobs.ValidNotifyURL(pub) != nil) || ((team != "" || aud != "") && devTok.enabled) || (!devTok.enabled && (team == "" || aud == "")) || (!devTok.enabled && !strings.HasPrefix(strings.ToLower(pub), "https://") && !strings.HasPrefix(strings.ToLower(pub), "http://localhost") && !strings.HasPrefix(strings.ToLower(pub), "http://127.0.0.1")) {
@@ -478,8 +497,30 @@ func remoteCommand(ctx context.Context, args []string, stdout, _ io.Writer, http
 	var rnd [32]byte
 	_, _ = rand.Read(rnd[:])
 	secrets, secRed := map[string]string{"GLUE_GITHUB_TOKEN": ghTok, "GLUE_NOTIFY_URL": strings.Join(notifyURLs(nil), ","), "TUNNEL_TOKEN": cmp.Or(strings.TrimSpace(*tunnelTok), os.Getenv("CLOUDFLARE_TUNNEL_TOKEN")), "GLUE_GATEWAY_TOKEN": map[bool]string{true: cmp.Or(strings.TrimSpace(devTok.objective), strings.TrimSpace(os.Getenv("GLUE_GATEWAY_TOKEN")), hex.EncodeToString(rnd[:]))}[devTok.enabled]}, map[string]string{}
-	for _, env := range providerKeyEnv {
-		secrets[env] = os.Getenv(env)
+	axSecrets, axSecRed := map[string]string{}, map[string]string{}
+	credRefs := map[string]axbackend.CredentialSecretRef{}
+	for _, prov := range slices.Sorted(maps.Keys(providerKeyEnv)) {
+		env := providerKeyEnv[prov]
+		val := strings.TrimSpace(os.Getenv(env))
+		if val == "" {
+			continue
+		}
+		redact.Register(val)
+		if cm == "gateway" {
+			axSecrets[env], axSecRed[env] = val, redact.Replacement
+			credRefs[prov] = axbackend.CredentialSecretRef{Namespace: axNS, Secret: remoteAXCredSecret, Key: env}
+		} else {
+			secrets[env] = val
+		}
+	}
+	if cm == "gateway" && strings.TrimSpace(ghTok) != "" {
+		ghVal := strings.TrimSpace(ghTok)
+		gitBasic := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + ghVal))
+		redact.Register(ghVal, gitBasic)
+		axSecrets["GITHUB_TOKEN"], axSecRed["GITHUB_TOKEN"] = ghVal, redact.Replacement
+		axSecrets["GITHUB_GIT_BASIC"], axSecRed["GITHUB_GIT_BASIC"] = gitBasic, redact.Replacement
+		credRefs["github"] = axbackend.CredentialSecretRef{Namespace: axNS, Secret: remoteAXCredSecret, Key: "GITHUB_TOKEN"}
+		credRefs["github_git"] = axbackend.CredentialSecretRef{Namespace: axNS, Secret: remoteAXCredSecret, Key: "GITHUB_GIT_BASIC"}
 	}
 	for k, v := range secrets {
 		delete(secrets, k)
@@ -493,7 +534,11 @@ func remoteCommand(ctx context.Context, args []string, stdout, _ io.Writer, http
 	var gwCfg remoteGatewayYAML
 	gwCfg.Listen, gwCfg.PublicURL, gwCfg.TrustForwardedProto, gwCfg.StateDir, gwCfg.DefaultBackend = "0.0.0.0:8800", pub, secrets["TUNNEL_TOKEN"] != "" || strings.HasPrefix(strings.ToLower(pub), "https://"), "/var/lib/glue-gateway", "ax"
 	gwCfg.Auth.Mode, gwCfg.Auth.TeamDomain, gwCfg.Auth.AUD, gwCfg.Auth.AllowedEmails, gwCfg.Auth.CertsURL, gwCfg.Auth.InsecureDev = mode, strings.ToLower(strings.TrimRight(team, "/")), aud, allowEmails, strings.TrimSpace(*cfCerts), *insecureDev
-	gwCfg.Backends = append(gwCfg.Backends, struct{ Name, Type, Atespace, Image string }{"ax", "ax", cmp.Or(ats, "default"), cmp.Or(strings.TrimSpace(*taskImg), axbackend.DefaultImage(), axbackend.PublishedImage)})
+	backend := remoteGatewayBackendYAML{Name: "ax", Type: "ax", Atespace: cmp.Or(ats, "default"), Image: cmp.Or(strings.TrimSpace(*taskImg), axbackend.DefaultImage(), axbackend.PublishedImage)}
+	if len(credRefs) > 0 {
+		backend.CredentialSecrets = credRefs
+	}
+	gwCfg.Backends = append(gwCfg.Backends, backend)
 	gwRaw, _ := yaml.Marshal(gwCfg)
 	if _, err = validateGatewayYAML(gwRaw, secrets["GLUE_GATEWAY_TOKEN"] != ""); err != nil {
 		return err
@@ -501,7 +546,11 @@ func remoteCommand(ctx context.Context, args []string, stdout, _ io.Writer, http
 	img := cmp.Or(strings.TrimSpace(*gwImg), strings.TrimSpace(os.Getenv("GLUE_GATEWAY_IMAGE")), "ghcr.io/erain/glue-gateway:main")
 	if *buildLocal && !*dryRun {
 		root, _ := gitOutput(ctx, ".", "rev-parse", "--show-toplevel")
-		root, img = cmp.Or(root, "."), cmp.Or(strings.TrimSpace(*gwImg), "localhost:5001/glue-gateway:dev")
+		defaultLocalImg := "localhost:5001/glue-gateway:dev"
+		if reg := strings.TrimSpace(os.Getenv("GLUE_AX_REGISTRY")); reg != "" {
+			defaultLocalImg = strings.TrimRight(reg, "/") + "/glue-gateway:dev"
+		}
+		root, img = cmp.Or(root, "."), cmp.Or(strings.TrimSpace(*gwImg), defaultLocalImg)
 		if _, err = run(root, nil, "docker", "build", "--build-arg", "TARGETARCH="+runtime.GOARCH, "-t", img, "-f", filepath.Join(root, "deploy/gateway/Dockerfile"), root); err == nil {
 			if _, err = run(root, nil, "docker", "push", img); err == nil {
 				out, _ := run(root, nil, "docker", "inspect", "--format={{index .RepoDigests 0}}", img)
@@ -515,9 +564,13 @@ func remoteCommand(ctx context.Context, args []string, stdout, _ io.Writer, http
 		}
 	}
 	j := func(v any) []byte { b, _ := json.Marshal(v); return b }
-	sum := sha256.Sum256(append([]byte(string(gwRaw)+"\x00"+img+"\x00"), j(secrets)...))
+	sum := sha256.Sum256(append(append([]byte(string(gwRaw)+"\x00"+img+"\x00"), j(secrets)...), j(axSecrets)...))
 	sidecar := map[bool]string{true: ", {name: cloudflared, image: \"cloudflare/cloudflared:2024.12.2\", args: [tunnel, --no-autoupdate, --url, \"http://127.0.0.1:8800\", run], env: [{name: TUNNEL_TOKEN, valueFrom: {secretKeyRef: {name: glue-gateway-secrets, key: TUNNEL_TOKEN}}}], securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}}"}[secrets["TUNNEL_TOKEN"] != ""]
-	manifest := fmt.Appendf(nil, remoteManifestsT, axNS, axNS, j(string(gwRaw)), j(map[bool]map[string]string{true: secRed, false: secrets}[*dryRun]), hex.EncodeToString(sum[:16]), img, axNS, sidecar)
+	axCredDoc := ""
+	if len(axSecrets) > 0 {
+		axCredDoc = fmt.Sprintf("---\napiVersion: v1\nkind: Secret\nmetadata: {name: %q, namespace: %q, labels: {\"ax.io/credential\": \"true\"}}\ntype: Opaque\nstringData: %s\n", remoteAXCredSecret, axNS, j(map[bool]map[string]string{true: axSecRed, false: axSecrets}[*dryRun]))
+	}
+	manifest := fmt.Appendf(nil, remoteManifestsT, axNS, axNS, j(string(gwRaw)), j(map[bool]map[string]string{true: secRed, false: secrets}[*dryRun]), axCredDoc, hex.EncodeToString(sum[:16]), img, axNS, sidecar)
 	if *dryRun {
 		_, err = fmt.Fprint(stdout, redact.String(string(manifest)))
 		return err
