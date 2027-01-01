@@ -86,6 +86,22 @@ func ParseCredentialSecretsEnv(raw string) map[string]CredentialSecretRef {
 	return out
 }
 
+// ValidateCredentialSecrets ensures every credential name maps to a supported
+// AX Gateway egress target and has non-empty Secret and Key fields.
+func ValidateCredentialSecrets(secrets map[string]CredentialSecretRef) error {
+	for _, name := range slices.Sorted(maps.Keys(secrets)) {
+		norm := strings.ToLower(strings.TrimSpace(name))
+		ref := secrets[name]
+		if _, ok := gatewayCredentialTargets[norm]; !ok {
+			return fmt.Errorf("axbackend: unknown credential secret %q (supported: %s)", name, strings.Join(slices.Sorted(maps.Keys(gatewayCredentialTargets)), ", "))
+		}
+		if strings.TrimSpace(ref.Secret) == "" || strings.TrimSpace(ref.Key) == "" {
+			return fmt.Errorf("axbackend: credential secret %q requires non-empty secret and key", name)
+		}
+	}
+	return nil
+}
+
 func (b *Backend) credentialSecrets() map[string]CredentialSecretRef {
 	merged := map[string]CredentialSecretRef{}
 	for k, v := range ParseCredentialSecretsEnv(envOr("GLUE_AX_CREDENTIAL_SECRETS")) {
@@ -93,7 +109,7 @@ func (b *Backend) credentialSecrets() map[string]CredentialSecretRef {
 	}
 	for k, v := range b.opts.CredentialSecrets {
 		k = strings.ToLower(strings.TrimSpace(k))
-		if k != "" && strings.TrimSpace(v.Secret) != "" && strings.TrimSpace(v.Key) != "" {
+		if k != "" {
 			merged[k] = v
 		}
 	}

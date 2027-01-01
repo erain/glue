@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -184,6 +185,9 @@ func NewBackend(ctx context.Context, opts Options) (*Backend, error) {
 	if len(opts.EgressHosts) == 0 {
 		opts.EgressHosts = slices.Clone(DefaultEgressHosts)
 	}
+	if err := ValidateCredentialSecrets((&Backend{opts: opts}).credentialSecrets()); err != nil {
+		return nil, err
+	}
 	conn, err := Connect(ctx, opts.Connect)
 	if err != nil {
 		return nil, err
@@ -280,7 +284,13 @@ func (b *Backend) ensureGateway(ctx context.Context, id string) error {
 		Spec:     &v1alpha1.GatewaySpec{Egress: b.egressRules()},
 	}
 	_, err := b.conn.AX.CreateGateway(ctx, &v1alpha1.CreateGatewayRequest{Gateway: gw})
-	if err != nil && status.Code(err) != codes.AlreadyExists {
+	if err != nil {
+		if status.Code(err) == codes.AlreadyExists {
+			if len(b.credentialSecrets()) > 0 {
+				log.Printf("axbackend: gateway %s already exists; delete and recreate it if credential rules changed", GatewayName(id))
+			}
+			return nil
+		}
 		return fmt.Errorf("axbackend: ensure gateway %s: %w", GatewayName(id), err)
 	}
 	return nil
@@ -367,7 +377,9 @@ func (b *Backend) credentials() jobs.Credentials {
 			pks[p] = v
 		}
 	}
-	if _, okAPI := gwSecrets["github"]; okAPI && gwSecrets["github_git"].Secret != "" {
+	_, hasGHAPI := gwSecrets["github"]
+	_, hasGHGit := gwSecrets["github_git"]
+	if hasGHAPI || hasGHGit {
 		c.GitHubToken = GatewayCredentialPlaceholder
 	} else {
 		c.GitHubToken = cmp.Or(strings.TrimSpace(c.GitHubToken), envOr("GLUE_GITHUB_TOKEN"))

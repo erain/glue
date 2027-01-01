@@ -115,6 +115,26 @@ func TestGatewayCredentialFallbackWhenUnconfigured(t *testing.T) {
 	check(t, b.credentials().ProviderKeys["gemini"] == "AIzaFallbackKey", "expected fallback env key")
 }
 
+func TestGatewayCredentialValidationAndGitOnlyFailClosed(t *testing.T) {
+	t.Setenv("GLUE_GITHUB_TOKEN", "ghp_realGitOnlyNeverEnter")
+	_, _, opts, _ := newFakeBackendEnv(t, credsHandler)
+
+	badOpts := opts
+	badOpts.CredentialSecrets = map[string]CredentialSecretRef{
+		"gemnii": {Secret: "glue-ax-credentials", Key: "GEMINI_API_KEY"},
+	}
+	_, err := NewBackend(t.Context(), badOpts)
+	check(t, err != nil && strings.Contains(err.Error(), "gemnii") && strings.Contains(err.Error(), "gemini"), "expected unknown credential error, got %v", err)
+
+	gitOnlyOpts := opts
+	gitOnlyOpts.CredentialSecrets = map[string]CredentialSecretRef{
+		"github_git": {Namespace: "ax-system", Secret: "glue-ax-credentials", Key: "GITHUB_GIT_BASIC"},
+	}
+	b := must(NewBackend(t.Context(), gitOnlyOpts))(t)
+	t.Cleanup(func() { _ = b.Close() })
+	check(t, b.credentials().GitHubToken == GatewayCredentialPlaceholder, "github_git-only config must fail closed to placeholder, got %q", b.credentials().GitHubToken)
+}
+
 func TestLiveAXZeroSecretGatewayCredentials(t *testing.T) {
 	requireLiveAX(t)
 	apiKey := strings.TrimSpace(os.Getenv("GEMINI_API_KEY"))
