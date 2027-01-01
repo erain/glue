@@ -24,9 +24,10 @@ func TestAXDevEnvAndScripts(t *testing.T) {
 		}
 		text := string(raw)
 		for _, want := range []string{
-			`SUBSTRATE_TAG:-v1.0.0}`,
-			`SUBSTRATE_COMMIT:-b34fbee742906494b5eb4f1f36987176bf8770a4}`,
-			`AX_COMMIT:-56bd0fc55574e48ad2ce952a7ea38730694d1fcf}`,
+			`SUBSTRATE_TAG:-v1.1.0}`,
+			`SUBSTRATE_COMMIT:-16a64bfcacc70d0c151d3a4be810fe87632f34a5}`,
+			`AX_TAG:-main}`,
+			`AX_COMMIT:-d85f9e581f201eacea8eab8e67cfd55f0cf46f21}`,
 		} {
 			if !strings.Contains(text, want) {
 				t.Fatalf("versions.env missing %q:\n%s", want, text)

@@ -257,8 +257,8 @@ func validateBackend(b *BackendConfig) bool {
 	b.AXServer = strings.TrimSpace(b.AXServer)
 	b.KubeConfig = strings.TrimSpace(b.KubeConfig)
 	b.KubeContext = strings.TrimSpace(b.KubeContext)
-	b.Resources.CPU = cmp.Or(strings.TrimSpace(b.Resources.CPU), strings.TrimSpace(b.Resources.Limits.CPU), "4")
-	b.Resources.Memory = cmp.Or(strings.TrimSpace(b.Resources.Memory), strings.TrimSpace(b.Resources.Limits.Memory), "8Gi")
+	b.Resources.CPU = cmp.Or(strings.TrimSpace(b.Resources.CPU), strings.TrimSpace(b.Resources.Limits.CPU), strings.TrimSpace(os.Getenv("GLUE_AX_CPU")), "2")
+	b.Resources.Memory = cmp.Or(strings.TrimSpace(b.Resources.Memory), strings.TrimSpace(b.Resources.Limits.Memory), strings.TrimSpace(os.Getenv("GLUE_AX_MEMORY")), "4Gi")
 	b.Resources.Limits = ResourceLimits{}
 	if len(b.EgressHosts) == 0 {
 		b.EgressHosts = slices.Clone(axbackend.DefaultEgressHosts)

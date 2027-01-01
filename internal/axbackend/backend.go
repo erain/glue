@@ -176,7 +176,7 @@ type Backend struct {
 // NewBackend connects to AX and initializes task authentication and local job caching.
 func NewBackend(ctx context.Context, opts Options) (*Backend, error) {
 	opts.Connect.Atespace = cmp.Or(strings.TrimSpace(opts.Connect.Atespace), "default")
-	opts.CPU, opts.Memory = cmp.Or(strings.TrimSpace(opts.CPU), "4"), cmp.Or(strings.TrimSpace(opts.Memory), "8Gi")
+	opts.CPU, opts.Memory = cmp.Or(strings.TrimSpace(opts.CPU), envOr("GLUE_AX_CPU"), "2"), cmp.Or(strings.TrimSpace(opts.Memory), envOr("GLUE_AX_MEMORY"), "4Gi")
 	// An empty Image means the default, resolved per task by taskImage.
 	opts.Image, opts.PollInterval = strings.TrimSpace(opts.Image), cmp.Or(opts.PollInterval, 250*time.Millisecond)
 	opts.StartTimeout = cmp.Or(opts.StartTimeout, DefaultStartTimeout)

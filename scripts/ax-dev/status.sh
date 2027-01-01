@@ -15,20 +15,26 @@ fi
 
 k() { kubectl --kubeconfig "${KUBECONFIG}" --context "${KUBE_CONTEXT}" "$@"; }
 
-if ! kind get clusters 2>/dev/null | grep -qx "${KIND_CLUSTER_NAME}"; then
-  printf 'ERROR: kind cluster %q is not running (run scripts/ax-dev/up.sh).\n' "${KIND_CLUSTER_NAME}" >&2
+if ! k cluster-info >/dev/null 2>&1; then
+  printf 'ERROR: Kubernetes context %q is not reachable (run scripts/ax-dev/up.sh).\n' "${KUBE_CONTEXT}" >&2
   exit 1
+fi
+
+WORKER_NS="ate-workers"
+if ! k -n "${WORKER_NS}" get workerpool ax-workers >/dev/null 2>&1; then
+  WORKER_NS="${AX_SYSTEM_NAMESPACE}"
 fi
 
 if [[ "${QUIET}" == "false" ]]; then
   sub_sha="$(k get namespace ate-system -o jsonpath='{.metadata.annotations.substrate-commit}' 2>/dev/null || true)"
   ax_spec="$(k get namespace "${AX_SYSTEM_NAMESPACE}" -o jsonpath='{.metadata.annotations.glue\.ax-dev/spec}' 2>/dev/null || true)"
-  printf '=== Cluster: %s (context %s, substrate=%s, ax=%s) ===\n' \
-    "${KIND_CLUSTER_NAME}" "${KUBE_CONTEXT}" "${sub_sha:0:12}" "${ax_spec}"
+  printf '=== Cluster context: %s (substrate=%s, ax=%s) ===\n' \
+    "${KUBE_CONTEXT}" "${sub_sha:0:12}" "${ax_spec}"
   k get nodes -o wide
 fi
 
-for ns in ate-system "${AX_SYSTEM_NAMESPACE}"; do
+for ns in ate-system "${AX_SYSTEM_NAMESPACE}" "${WORKER_NS}"; do
+  [[ "${ns}" == "${AX_SYSTEM_NAMESPACE}" || "${ns}" == "ate-system" || "${ns}" == "ate-workers" ]] || continue
   if [[ "${QUIET}" == "false" ]]; then
     printf '\n=== Namespace: %s ===\n' "${ns}"
     k -n "${ns}" get pods
@@ -37,13 +43,13 @@ for ns in ate-system "${AX_SYSTEM_NAMESPACE}"; do
 done
 
 if [[ "${QUIET}" == "false" ]]; then
-  printf '\n=== WorkerPool: %s/ax-workers ===\n' "${AX_SYSTEM_NAMESPACE}"
-  k -n "${AX_SYSTEM_NAMESPACE}" get workerpool ax-workers
+  printf '\n=== WorkerPool: %s/ax-workers ===\n' "${WORKER_NS}"
+  k -n "${WORKER_NS}" get workerpool ax-workers
 fi
-k -n "${AX_SYSTEM_NAMESPACE}" rollout status deployment/ax-workers --timeout=30s >/dev/null
+k -n "${WORKER_NS}" rollout status deployment/ax-workers --timeout=30s >/dev/null
 
 if [[ "${QUIET}" == "false" && -f "${STATE}/images.env" ]]; then
   printf '\n=== Pinned Images (%s/images.env) ===\n' "${STATE}"
   cat "${STATE}/images.env"
 fi
-printf '\nSTATUS OK: all ate-system and %s pods Ready; worker pool ax-workers Ready.\n' "${AX_SYSTEM_NAMESPACE}"
+printf '\nSTATUS OK: all ate-system, %s, and %s/ax-workers pods Ready.\n' "${AX_SYSTEM_NAMESPACE}" "${WORKER_NS}"
