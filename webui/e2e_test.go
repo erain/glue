@@ -929,3 +929,124 @@ func TestBrowserE2EShareFlow(t *testing.T) {
 	mustNoErr(t, chromedp.Do(guestCtx, chromedp.Reload()))
 	waitJS(t, guestCtx, "revoked guest locked out to login view", `Boolean(document.querySelector('[data-testid="login-view"]'))`)
 }
+
+func TestBrowserE2ELiveApp(t *testing.T) {
+	v1HTML := `<!doctype html><html><head><title>Trip Votes</title></head><body><h1 id="ver">Trip Votes v1</h1><button id="vote-btn" onclick="vote()">Vote</button><span id="count">0</span><script>async function vote(){ const r = await fetch('./kv/votes', {method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify({n: 7})}); const d = await r.json(); document.getElementById('count').textContent = String(d.value.n); }</script></body></html>`
+	v2HTML := `<!doctype html><html><head><title>Trip Votes</title></head><body><h1 id="ver">Trip Votes v2</h1><span id="count">updated</span></body></html>`
+	v1Arg, _ := json.Marshal(map[string]any{"path": ".glue/app/index.html", "content": v1HTML})
+	v2Arg, _ := json.Marshal(map[string]any{"path": ".glue/app/index.html", "content": v2HTML, "overwrite": true})
+
+	p := &scriptedE2EProvider{midJobReached: make(chan struct{}), releaseFinish: make(chan struct{}), turns: [][]glue.ProviderEvent{
+		{{Type: glue.ProviderEventStart}, {Type: glue.ProviderEventToolCall, ToolCall: &glue.ToolCall{ID: "w1", Name: "write_file", Arguments: v1Arg}}, {Type: glue.ProviderEventDone}},
+		textEvents("Created Live App v1."),
+		{{Type: glue.ProviderEventStart}, {Type: glue.ProviderEventToolCall, ToolCall: &glue.ToolCall{ID: "w2", Name: "write_file", Arguments: v2Arg}}, {Type: glue.ProviderEventDone}},
+		textEvents("Updated Live App to v2."),
+		textEvents("Applied guest tweak."),
+	}}
+	close(p.releaseFinish)
+
+	var appOnlyRole atomic.Value
+	appOnlyRole.Store("participant")
+	var scopedJobID atomic.Value
+	scopedJobID.Store("")
+
+	ctx, ownerCtx, mgr, ts := startE2EBrowser(t, p, func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// Proxy /apps/{id}/* to daemon's /v1/jobs/{id}/app/* with gateway security headers.
+			if strings.HasPrefix(r.URL.Path, "/apps/") {
+				rest := strings.TrimPrefix(r.URL.Path, "/apps/")
+				id, sub, _ := strings.Cut(rest, "/")
+				r2 := r.Clone(r.Context())
+				r2.URL.Path = "/v1/jobs/" + id + "/app/" + sub
+				r2.Header = r.Header.Clone()
+				r2.Header.Del("Cookie")
+				r2.Header.Set("Authorization", "Bearer e2e-daemon-token")
+				w.Header().Set("Content-Security-Policy", "default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:; frame-ancestors 'self'; base-uri 'self'; form-action 'self'")
+				w.Header().Set("X-Content-Type-Options", "nosniff")
+				next.ServeHTTP(w, r2)
+				return
+			}
+			// App-only guest entry for testing both participant & viewer app-only views.
+			if r.URL.Path == "/guest-app-only" {
+				http.SetCookie(w, &http.Cookie{Name: "glue_app_guest", Value: appOnlyRole.Load().(string), Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode})
+				http.Redirect(w, r, "/#/jobs/"+scopedJobID.Load().(string), http.StatusFound)
+				return
+			}
+			if ck, err := r.Cookie("glue_app_guest"); err == nil && strings.HasPrefix(r.URL.Path, "/v1/") {
+				role := ck.Value
+				jid := scopedJobID.Load().(string)
+				if r.URL.Path == "/v1/session" || r.URL.Path == "/v1/me" {
+					w.Header().Set("Content-Type", "application/json")
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"ok": true, "authenticated": true, "auth_mode": "dev-token",
+						"login": "share:app", "csrf_token": "app-csrf-1",
+						"role": role, "scoped_job_id": jid, "app_only": true,
+					})
+					return
+				}
+				r2 := r.Clone(r.Context())
+				r2.Header = r.Header.Clone()
+				r2.Header.Del("Cookie")
+				r2.Header.Set("Authorization", "Bearer e2e-daemon-token")
+				next.ServeHTTP(w, r2)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
+
+	job, err := mgr.Create(ctx, jobs.Spec{Mode: "interactive", Objective: "Build Trip Votes app", Repo: jobs.RepoSpec{Path: initE2ERepo(t, false)}, Policy: "yolo"})
+	mustNoErr(t, err)
+	scopedJobID.Store(job.ID)
+	mustNoErr(t, mgr.Start(ctx, job.ID))
+
+	// 1. Owner opens job -> Live App auto-detected in split-screen with v1 rendered.
+	mustNoErr(t, chromedp.Do(ownerCtx, chromedp.Navigate(ts.URL+"/#/jobs/"+job.ID)))
+	waitJS(t, ownerCtx, "split-screen live app renders v1", `(() => {
+		const split = document.querySelector('[data-testid="workspace-split"]');
+		const panel = document.querySelector('[data-testid="live-app-panel"]');
+		const title = document.querySelector('[data-testid="live-app-title"]');
+		const frame = document.querySelector('[data-testid="live-app-frame"]');
+		const doc = frame?.contentDocument;
+		return Boolean(split?.classList.contains("workspace-split-active") && panel && !panel.hidden && title?.textContent === "Trip Votes" && doc?.getElementById("ver")?.textContent === "Trip Votes v1");
+	})()`)
+
+	// 2. Click button inside iframe -> relative ./kv/votes PUT persists & updates DOM; HttpOnly cookie stays invisible.
+	waitJS(t, ownerCtx, "trigger iframe vote & verify kv + HttpOnly", `(() => {
+		const frame = document.querySelector('[data-testid="live-app-frame"]');
+		const doc = frame?.contentDocument;
+		if (!doc) return false;
+		if (!window.__clickedVote) { window.__clickedVote = true; doc.getElementById("vote-btn")?.click(); }
+		return doc.getElementById("count")?.textContent === "7" && !doc.cookie.includes("glue_session");
+	})()`)
+
+	// 3. Ask agent to update app -> auto-refreshes iframe to v2!
+	waitJS(t, ownerCtx, "workspace ready for turn 2", `document.querySelector('[data-testid="workspace-status"]')?.textContent === "Ready for your message"`)
+	mustNoErr(t, chromedp.Do(ownerCtx, chromedp.SendKeys(`[data-testid="steer-input"]`, "Upgrade to v2\n")))
+	waitJS(t, ownerCtx, "live app auto-reloads to v2 after turn_end", `(() => {
+		const doc = document.querySelector('[data-testid="live-app-frame"]')?.contentDocument;
+		return doc?.getElementById("ver")?.textContent === "Trip Votes v2";
+	})()`)
+
+	// 4. App-Only participant guest sees clean full-bleed app shell + tweak drawer (zero diff/checklist chrome).
+	chromeBin, err := findChromeBinary()
+	mustNoErr(t, err)
+	guestAlloc, cancelGuestAlloc := chromedp.NewExecAllocator(ctx, append(chromedp.DefaultExecAllocatorOptions[:], chromedp.ExecPath(chromeBin), chromedp.NoSandbox, chromedp.DisableGPU, chromedp.WindowSize(1280, 900))...)
+	guestCtx, cancelGuest := chromedp.NewContext(guestAlloc)
+	t.Cleanup(func() { cancelGuest(); cancelGuestAlloc() })
+
+	mustNoErr(t, chromedp.Do(guestCtx, chromedp.Navigate(ts.URL+"/guest-app-only")))
+	waitJS(t, guestCtx, "app-only participant shell renders clean full-bleed app", `(() => {
+		const view = document.querySelector('[data-testid="app-only-view"]');
+		const tweakBtn = document.querySelector('[data-testid="app-only-tweak-btn"]');
+		const doc = document.querySelector('[data-testid="live-app-frame"]')?.contentDocument;
+		return Boolean(view && tweakBtn && !document.querySelector('[data-testid="job-diff"]') && !document.querySelector('[data-testid="job-checklist"]') && !document.querySelector('[data-testid="share-btn"]') && doc?.getElementById("ver")?.textContent === "Trip Votes v2");
+	})()`)
+	mustNoErr(t, chromedp.Do(guestCtx, chromedp.Click(`[data-testid="app-only-tweak-btn"]`), chromedp.SendKeys(`[data-testid="app-only-tweak-input"]`, "Make it brighter"), chromedp.Click(`[data-testid="app-only-tweak-submit"]`)))
+	waitJS(t, guestCtx, "app-only participant tweak sent", `document.querySelector('[data-testid="app-only-tweak-status"]')?.textContent?.includes("Agent")`)
+
+	// 5. App-Only viewer guest sees full-bleed app WITHOUT tweak button.
+	appOnlyRole.Store("viewer")
+	mustNoErr(t, chromedp.Do(guestCtx, chromedp.Navigate(ts.URL+"/guest-app-only")))
+	waitJS(t, guestCtx, "app-only viewer shell hides tweak button", `Boolean(document.querySelector('[data-testid="app-only-view"]') && !document.querySelector('[data-testid="app-only-tweak-btn"]') && document.querySelector('[data-testid="guest-role-badge"]')?.textContent === "Viewing as Viewer (app-only)")`)
+}

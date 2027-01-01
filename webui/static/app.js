@@ -1,5 +1,6 @@
 import { fetchSession, login, logout, getCSRFToken, getAuthMode, getSessionInfo, setUnauthorizedHandler, apiRequest, apiText, apiPost, apiDelete } from "./api.js";
 import { isGuestSession, canRole, formatGuestBanner, createShareWidget } from "./share.js";
+import { createLiveAppCanvas, renderAppOnlyView } from "./liveapp.js";
 export { fetchSession, login, logout, getCSRFToken, getAuthMode, getSessionInfo, apiRequest, apiText, apiPost, apiDelete, isGuestSession, canRole, formatGuestBanner };
 
 const TRUNCATE_LIMIT = 4096;
@@ -501,7 +502,11 @@ export function applyJobEvent(state, env) {
   if (typeof iter === "number" && iter > 0) state.updateIteration?.(iter);
   if (usage && typeof usage === "object") state.updateUsage?.(usage);
 
-  if (env.type === "job_waiting" && p.reason === "awaiting_turn") { emitStatus("waiting_for_input", "awaiting_turn"); return true; }
+  if (env.type === "turn_end" || env.type === "turn_complete") {
+    if (isLive) state.onTurnEnd?.();
+    return true;
+  }
+  if (env.type === "job_waiting" && p.reason === "awaiting_turn") { emitStatus("waiting_for_input", "awaiting_turn"); if (isLive) state.onTurnEnd?.(); return true; }
   if (env.type === "operator_message" && (state.inChat || env.phase === "chat")) {
     if (env.phase === "chat") emitStatus("running", "");
     state.transcriptEl.appendChild(el("div", { className: "transcript-item user-turn", "data-testid": "user-turn", "data-event-type": "operator_message", "data-seq": seq }, el("div", { className: "turn-role" }, "You"), el("p", { className: "assistant-para", "data-testid": "user-turn-text" }, p.text || "")));
@@ -728,6 +733,29 @@ async function renderJobDetail(root, jobId) {
   const shareWidget = canRole(session, "share") ? createShareWidget(jobId, el) : null;
   const guestBadgeEl = guest ? el("span", { className: "badge guest-role-badge", "data-testid": "guest-role-badge" }, formatGuestBanner(session)) : null;
 
+  let mobilePane = "chat";
+  const chatPaneBtn = el("button", { className: "btn mode-btn", type: "button", "data-testid": "mobile-tab-chat", onclick: () => setMobilePane("chat") }, "Chat");
+  const appPaneBtn = el("button", { className: "btn btn-secondary mode-btn", type: "button", "data-testid": "mobile-tab-app", onclick: () => setMobilePane("app") }, "Live App");
+  const mobilePaneTabsEl = el("div", { className: "mode-tabs mobile-pane-tabs", "data-testid": "mobile-pane-tabs", hidden: true }, chatPaneBtn, appPaneBtn);
+  const workspaceSplitEl = el("div", { className: "workspace-split", "data-testid": "workspace-split", "data-mobile-pane": "chat" });
+  function setMobilePane(next) {
+    mobilePane = next;
+    workspaceSplitEl.setAttribute("data-mobile-pane", next);
+    chatPaneBtn.className = next === "chat" ? "btn mode-btn" : "btn btn-secondary mode-btn";
+    appPaneBtn.className = next === "app" ? "btn mode-btn" : "btn btn-secondary mode-btn";
+  }
+  const liveApp = createLiveAppCanvas({
+    jobId,
+    el,
+    session,
+    onShareApp: () => shareWidget?.openAppOnly?.(),
+    onAvailabilityChange: (avail) => {
+      workspaceSplitEl.className = avail ? "workspace-split workspace-split-active" : "workspace-split";
+      mobilePaneTabsEl.hidden = !avail;
+    },
+  });
+  workspaceSplitEl.append(detailGridEl, liveApp.panel);
+
   function syncControls(st, reason = currentReason) {
     currentStatus = st;
     currentReason = reason;
@@ -780,7 +808,8 @@ async function renderJobDetail(root, jobId) {
     updateStatus: (st, reason = "") => { waking = false; statusEl.className = `badge status-${st}`; statusEl.textContent = formatStatusLabel(st); syncControls(st, reason); if (st === "waiting_for_input") loadDiff(true); },
     onPromoted: (spec) => { currentMode = "goal"; promoteOpen = false; if (spec?.objective) detailObjectiveEl.textContent = spec.objective; syncControls(currentStatus, currentReason); },
     onAction: () => { ensureLiveSSE(true); },
-    onJobDone: () => { loadResult(); },
+    onTurnEnd: () => { liveApp.scheduleCheck(true); },
+    onJobDone: () => { loadResult(); liveApp.scheduleCheck(true); },
     updateIteration: (n) => { iterEl.textContent = `iter ${n}/${maxIter}`; },
     updateUsage: (u) => { usageEl.textContent = formatUsage(u); },
     updateChecklist: (items) => {
@@ -820,9 +849,11 @@ async function renderJobDetail(root, jobId) {
     shareWidget?.drawer || null,
     resultPanelEl,
     diffCardEl,
-    detailGridEl,
+    mobilePaneTabsEl,
+    workspaceSplitEl,
     composerEl
   ));
+  liveApp.check({ refreshIfAvailable: false });
 
   function openSSE(useAfter = false, forceLive = false) {
     if (state.finished) return;
@@ -857,6 +888,7 @@ async function renderJobDetail(root, jobId) {
       state.finished = true;
       if (retryTimer) clearTimeout(retryTimer);
       window.removeEventListener("online", onOnline);
+      liveApp.destroy();
       if (es) es.close();
     },
   };
@@ -994,6 +1026,13 @@ async function route() {
     const scopedHash = `#/jobs/${encodeURIComponent(session.scoped_job_id)}`;
     if (window.location.hash !== scopedHash) {
       window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}${scopedHash}`);
+    }
+    if (session.app_only) {
+      stopBackground();
+      await renderAppOnlyView(root, session.scoped_job_id, session, el, (s) => { activeStream = s; }).catch((err) => {
+        if (getCSRFToken()) root.replaceChildren(el("p", { className: "error-text" }, err.message));
+      });
+      return;
     }
     await renderJobDetail(root, session.scoped_job_id).catch((err) => {
       if (getCSRFToken()) root.replaceChildren(el("p", { className: "error-text" }, err.message));
